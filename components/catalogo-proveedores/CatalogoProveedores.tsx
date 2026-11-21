@@ -50,6 +50,9 @@ export default function CatalogoProveedores({ onAgregar, ventaHabilitada }: { on
   </section>
 }
 
+// Más de esto ya no cabe en las dos líneas de la tarjeta: se ofrece el texto completo en el detalle.
+const COMPATIBILIDAD_RESUMIDA = 120
+
 function TarjetaProveedor({ producto, esAdmin, nivelCompra, ventaHabilitada, onAgregar }: { producto: ProductoCatalogoProveedor; esAdmin: boolean; nivelCompra: string | null; ventaHabilitada: boolean; onAgregar: (producto: ProductoCatalogoProveedor) => void }) {
   const precio = producto.inventario_precio ?? producto.precio_venta ?? producto.precio_venta_sugerido
   // Costo del nivel comercial configurado (el mismo que usa el servidor), no la oferta más barata.
@@ -72,11 +75,13 @@ function TarjetaProveedor({ producto, esAdmin, nivelCompra, ventaHabilitada, onA
       <h3 id={tituloId}>{producto.nombre}</h3>{producto.descripcion && <p>{producto.descripcion}</p>}
       <dl><div><dt>Precio de venta</dt><dd>{precio == null ? 'Por revisar' : `$${Number(precio).toFixed(2)}`}</dd></div><div><dt>Código del proveedor</dt><dd>{producto.codigo_original}</dd></div><div><dt>Proveedor</dt><dd>{producto.proveedor_nombre}</dd></div>
         {producto.categoria && <div><dt>Categoría</dt><dd>{producto.categoria}</dd></div>}{producto.marca && <div><dt>Marca</dt><dd>{producto.marca}</dd></div>}
-        {producto.compatibilidades.length > 0 && <div><dt>Compatibilidad</dt><dd>{producto.compatibilidades.join(', ')}</dd></div>}
+        {producto.compatibilidades.length > 0 && <div className="fl-product-details-block"><dt>Compatibilidad</dt><dd>{producto.compatibilidades.join(', ')}</dd></div>}
         <div><dt>Existencias</dt><dd>{producto.inventario_producto_id ? 'Según inventario FAST LOOK (vinculado)' : 'Sin inventario físico: pedido al proveedor'}</dd></div></dl>
     </aside></div>, document.body)}
     <div className="fl-supplier-copy"><small>{producto.proveedor_nombre}</small><h2>{producto.nombre}</h2><code>{producto.codigo_original}</code>
-      {producto.descripcion && <p>{producto.descripcion}</p>}{producto.compatibilidades.length > 0 && <span>Compatible: {producto.compatibilidades.slice(0, 3).join(', ')}</span>}
+      {producto.descripcion && <p>{producto.descripcion}</p>}{producto.compatibilidades.length > 0 && <span className="fl-supplier-compat">Compatible: {producto.compatibilidades.slice(0, 3).join(', ')}</span>}
+      {/* La tarjeta sólo recorta visualmente (CSS); el texto original completo está en «Ver detalles». */}
+      {producto.compatibilidades.join(', ').length > COMPATIBILIDAD_RESUMIDA && <button type="button" className="fl-supplier-more" onClick={() => setDetalle(true)}>Ver compatibilidad completa</button>}
       {producto.ambiguo && <span className="is-warning"><AlertTriangle size={14} />Familia o variante pendiente de identificar</span>}
       {producto.inventario_producto_id && <span className="is-linked"><Link2 size={14} />Vinculado al inventario FAST LOOK</span>}
     </div>

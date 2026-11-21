@@ -9,7 +9,8 @@ const Registro = z.object({
   imagenUrl: UrlImagen.nullable().optional(), imagenThumbnailUrl: UrlImagen.nullable().optional(),
   codigoOriginal: z.string().trim().min(1).max(160), codigoBarras: z.string().trim().max(160).nullable().optional(),
   nombre: z.string().trim().min(1).max(300), descripcion: z.string().max(4000).optional(), categoria: z.string().max(160).optional(),
-  marca: z.string().max(160).optional(), compatibilidades: z.array(z.string().max(160)).max(200).optional(),
+  // CEDIS trae la compatibilidad de cada artículo como un solo texto original (hasta 2,302 caracteres): se conserva íntegro.
+  marca: z.string().max(160).optional(), compatibilidades: z.array(z.string().max(4000)).max(200).optional(),
   variantes: z.array(z.string().max(100)).max(100).optional(), precioBase: z.number().nonnegative().nullable().optional(),
   escalas: z.array(z.object({ nivel: z.string().trim().min(1).max(100), descuentoPorcentaje: z.number().min(0).max(100), costoEfectivo: z.number().nonnegative() })).min(1).max(20),
   imagenReferencia: z.string().max(1000).nullable().optional(), origenPagina: z.number().int().positive().nullable().optional(),

@@ -1244,6 +1244,11 @@ img.fl-image-full { object-fit: contain; object-position: center; background: #f
 .fl-product-details-dialog dl { display: grid; gap: 8px; margin: 12px 0 0; }
 .fl-product-details-dialog dl > div { display: flex; justify-content: space-between; gap: 12px; }
 .fl-product-details-dialog dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.fl-product-details-dialog dl > .fl-product-details-block { display: grid; gap: 4px; }
+.fl-product-details-dialog dl > .fl-product-details-block dd { text-align: left; line-height: 1.45; white-space: pre-wrap; }
+.fl-supplier-copy > .fl-supplier-compat { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.fl-supplier-card button.fl-supplier-more, .fl-supplier-card button.fl-supplier-more:not(:disabled) { justify-self: start; grid-column: auto; grid-row: auto; min-height: 32px; padding: 4px 0; color: #1d4ed8; background: none; border-radius: 0; font-size: .75rem; font-weight: 800; text-decoration: underline; }
+.fl-supplier-card button.fl-supplier-more:focus-visible { outline: 3px solid #f1c40f; outline-offset: 2px; }
 .fl-product-details-close { position: absolute; z-index: 1; top: 10px; right: 10px; width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 50%; background: rgba(255,255,255,.94); cursor: pointer; box-shadow: 0 2px 10px rgba(0,0,0,.12); }
 .fl-quick-products .fl-product-card-select { min-height: 100%; padding: 0; }
 .fl-quick-results .fl-product-grid { margin-top: 10px; }
