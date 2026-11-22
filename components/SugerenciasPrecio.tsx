@@ -4,6 +4,7 @@ import { Lightbulb, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { formatearFechaHoraFastLook } from '@/utils/fechas'
+import ControlCostosProveedor, { type EstadoCostos } from '@/components/costos/ControlCostosProveedor'
 
 interface SugerenciaPrecio {
   tipo: 'inventario' | 'externo'
@@ -31,17 +32,21 @@ export default function SugerenciasPrecio({ onAprobado }: { onAprobado: () => vo
   const [cargando, setCargando] = useState(false)
   const [procesando, setProcesando] = useState<string | null>(null)
   const [error, setError] = useState('')
+  const [costos, setCostos] = useState<EstadoCostos>({ disponible: false, visibles: false, expira: null })
 
   const cargar = useCallback(async () => {
     setCargando(true); setError('')
-    const { data, error: errorRpc } = await supabase.rpc('obtener_sugerencias_precio_admin')
+    const [{ data, error: errorRpc }, estado] = await Promise.all([supabase.rpc('obtener_sugerencias_precio_admin'), supabase.rpc('estado_costos_proveedor')])
     setCargando(false)
+    // Sin la migración del ojo, estado_costos_proveedor no existe: los costos externos se ocultan igual en pantalla.
+    setCostos(estado.error ? { disponible: false, visibles: false, expira: null } : estado.data as EstadoCostos)
     if (errorRpc?.code === 'PGRST202') { setDisponible(false); return }
     if (errorRpc) { setError('No fue posible consultar las sugerencias de precio.'); return }
     setSugerencias((data || []) as SugerenciaPrecio[])
   }, [])
 
   useEffect(() => { void cargar() }, [cargar])
+  const recargar = useCallback(() => void cargar(), [cargar])
 
   const ejecutar = async (s: SugerenciaPrecio, operacion: () => PromiseLike<{ error: { message: string } | null }>) => {
     setProcesando(clave(s)); setError('')
@@ -72,9 +77,10 @@ export default function SugerenciasPrecio({ onAprobado }: { onAprobado: () => vo
     <p>Basadas en al menos cuatro tickets independientes marcados como “Proponer como precio oficial”. Se excluyen promociones, descuentos, descuentos conjuntos, tickets cancelados, líneas devueltas, precios fuera de ±50 % y evidencia ya descartada.</p>
     {error && <p role="alert">{error}</p>}
     <button type="button" onClick={() => void cargar()} disabled={cargando}><RefreshCw size={16} />Actualizar</button>
+    {sugerencias.some((s) => s.tipo === 'externo') && <ControlCostosProveedor estado={costos} onCambio={recargar} />}
     {sugerencias.map((s) => <article key={clave(s)}>
       <h3>{s.nombre} <small>{s.codigo}{s.tipo === 'externo' && ` · Proveedor ${s.proveedor}`}</small></h3>
-      <p>Precio actual <b>{moneda(s.precio_anterior)}</b> → candidato <b>{moneda(s.precio_candidato)}</b>{s.margen_estimado_pct != null && <> · margen estimado <b>{s.margen_estimado_pct}%</b> (costo {moneda(Number(s.costo))})</>}</p>
+      <p>Precio actual <b>{moneda(s.precio_anterior)}</b> → candidato <b>{moneda(s.precio_candidato)}</b>{s.margen_estimado_pct != null && (s.tipo === 'inventario' || costos.visibles) && <> · margen estimado <b>{s.margen_estimado_pct}%</b> (costo {moneda(Number(s.costo))})</>}</p>
       <p>{s.tickets} tickets · del {formatearFechaHoraFastLook(s.primera_venta)} al {formatearFechaHoraFastLook(s.ultima_venta)}</p>
       <ul>{s.evidencia.map((e) => <li key={e.ticket_id}>{e.folio} · {formatearFechaHoraFastLook(e.fecha)} · {e.cantidad} pza · {e.vendedor}</li>)}</ul>
       <button type="button" disabled={Boolean(procesando)} onClick={() => aprobar(s)}>{procesando === clave(s) ? 'Procesando…' : 'Aprobar precio oficial'}</button>

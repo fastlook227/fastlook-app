@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom'
 import { supabase } from '@/lib/supabase'
 import type { ProductoCatalogoProveedor, ResumenCatalogoProveedor } from '@/types/catalogoProveedores'
 import ImagenProducto from '@/components/ImagenProducto'
+import ControlCostosProveedor from '@/components/costos/ControlCostosProveedor'
 
 export default function CatalogoProveedores({ onAgregar, ventaHabilitada }: { onAgregar: (producto: ProductoCatalogoProveedor) => void; ventaHabilitada: boolean }) {
   const [catalogo, setCatalogo] = useState<ResumenCatalogoProveedor>({ productos: [], proveedores: [], es_admin: false })
@@ -32,6 +33,7 @@ export default function CatalogoProveedores({ onAgregar, ventaHabilitada }: { on
 
   useEffect(() => { const t = window.setTimeout(() => void cargar(), 250); return () => window.clearTimeout(t) }, [cargar])
   const vinculados = useMemo(() => catalogo.productos.filter((p) => p.inventario_producto_id).length, [catalogo.productos])
+  const recargar = useCallback(() => void cargar(), [cargar])
 
   return <section className="fl-supplier-catalog">
     <header className="fl-supplier-hero">
@@ -42,10 +44,11 @@ export default function CatalogoProveedores({ onAgregar, ventaHabilitada }: { on
       <label><Search size={18} /><input value={busqueda} onChange={(e) => setBusqueda(e.target.value)} placeholder="Nombre, código, categoría o compatibilidad" /></label>
       <select value={proveedor} onChange={(e) => setProveedor(e.target.value)} aria-label="Proveedor"><option value="">Todos los proveedores</option>{catalogo.proveedores.map((p) => <option key={p.id} value={p.clave}>{p.nombre}</option>)}</select>
       <button type="button" onClick={() => void cargar()} disabled={cargando}><RefreshCw size={17} />Actualizar</button>
+      <ControlCostosProveedor estado={{ disponible: Boolean(catalogo.desbloqueo_disponible), visibles: Boolean(catalogo.costos_visibles), expira: catalogo.costos_expiran ?? null }} onCambio={recargar} />
     </div>
     {error && <p className="fl-supplier-error" role="alert"><AlertTriangle />{error}</p>}
     {cargando ? <div className="fl-supplier-empty"><RefreshCw className="is-spinning" /><p>Cargando catálogo…</p></div> : !catalogo.productos.length ? <div className="fl-supplier-empty"><PackageSearch /><h2>Sin productos publicados</h2><p>Las importaciones permanecen en vista previa hasta que un administrador las revise.</p></div> : <div className="fl-supplier-grid">
-      {catalogo.productos.map((producto) => <TarjetaProveedor key={producto.id} producto={producto} esAdmin={catalogo.es_admin} nivelCompra={catalogo.proveedores.find((p) => p.id === producto.proveedor_id)?.nivel_compra ?? null} ventaHabilitada={ventaHabilitada} onAgregar={onAgregar} />)}
+      {catalogo.productos.map((producto) => <TarjetaProveedor key={producto.id} producto={producto} esAdmin={catalogo.es_admin && Boolean(catalogo.costos_visibles)} nivelCompra={catalogo.proveedores.find((p) => p.id === producto.proveedor_id)?.nivel_compra ?? null} ventaHabilitada={ventaHabilitada} onAgregar={onAgregar} />)}
     </div>}
   </section>
 }

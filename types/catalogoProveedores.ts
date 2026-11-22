@@ -38,6 +38,10 @@ export interface ResumenCatalogoProveedor {
   productos: ProductoCatalogoProveedor[]
   proveedores: Array<{ id: string; clave: ClaveProveedorCatalogo; nombre: string; nivel_compra: string | null }>
   es_admin: boolean
+  // Los agrega la API: los costos sólo vienen con el permiso temporal del botón de ojo.
+  costos_visibles?: boolean
+  costos_expiran?: string | null
+  desbloqueo_disponible?: boolean
 }
 
 export interface RegistroImportacionProveedor {

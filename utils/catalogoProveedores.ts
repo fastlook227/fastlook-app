@@ -60,5 +60,12 @@ export const buscarCodigoCatalogoExacto = (productos: readonly ProductoCatalogoP
 export const COLUMNAS_VENTA_EXTERNA = 'id,ticket_id,folio,created_at,catalogo_producto_id,proveedor_id,codigo,nombre,proveedor_nombre,precio_lista,precio,precio_modificado,motivo_precio,nota_precio,descuento_conjunto,cantidad,total,metodo_pago'
 export const COLUMNAS_DEVOLUCION_EXTERNA = 'id,devolucion_id,ticket_id,venta_externa_id,catalogo_producto_id,codigo,nombre,cantidad,precio_unitario_original,subtotal_devuelto,usuario_id,created_at'
 
+// Respaldo de la API: quita ofertas (costo_efectivo), nivel de compra y precio sugerido (costo × 1.30) cuando la base de
+// datos no confirma el permiso del ojo. precio_venta (lo que se cobra) se conserva.
+type CatalogoConCostos = { productos?: Array<Record<string, unknown>>; proveedores?: Array<Record<string, unknown>> } & Record<string, unknown>
+export const ocultarCostosCatalogo = <T extends CatalogoConCostos>(catalogo: T): T => ({ ...catalogo, costos_visibles: false, costos_expiran: null,
+  productos: (catalogo?.productos || []).map((p) => ({ ...p, ofertas: [], precio_venta_sugerido: null })),
+  proveedores: (catalogo?.proveedores || []).map((p) => ({ ...p, nivel_compra: null })) })
+
 // Antes de aplicar la migración de venta flexible las tablas externas no existen: se tratan como vacías.
 export const esTablaNoDisponible = (error: { code?: string } | null | undefined) => error?.code === 'PGRST205' || error?.code === '42P01'

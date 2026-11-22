@@ -485,7 +485,8 @@ export default function Home() {
 
   const fetchDevoluciones = async (silencioso = false) => {
     const [cabeceras, detalles, detallesPersonalizados, personalizadas, cancelados, ventasVoz, externas, detallesExternos] = await Promise.all([
-      supabase.from('devoluciones').select('*').order('created_at', { ascending: false }),
+      // Columnas explícitas: authenticated no lee costo_revertido ni utilidad_revertida (fastlook_costos_proveedor_protegidos.sql).
+      supabase.from('devoluciones').select('id,ticket_id,folio,total_devuelto,metodo_pago,motivo,motivo_otro,usuario_nombre,created_at').order('created_at', { ascending: false }),
       supabase.from('devoluciones_detalle').select('*').order('created_at', { ascending: false }),
       supabase.from('devoluciones_personalizadas_detalle').select('*').order('created_at', { ascending: false }),
       supabase.from('ventas_personalizadas').select('id,ticket_id,folio,created_at,nombre,tipo_personalizado,precio_unitario,cantidad,total,metodo_pago'),

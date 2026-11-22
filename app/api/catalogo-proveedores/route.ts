@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 import { ErrorAutenticacion, exigirAdministrador, obtenerPerfilAutenticado } from '@/lib/auth/servidor'
 import { supabaseAnonKey, supabaseUrl } from '@/lib/supabase'
+import { ocultarCostosCatalogo } from '@/utils/catalogoProveedores'
 
 // Única forma aceptada de foto de proveedor (la base de datos repite la validación en _imagen_catalogo_valida).
 const UrlImagen = z.string().max(500).regex(/^https:\/\/[a-z0-9.-]+\/storage\/v1\/object\/public\/catalogo-proveedores\/(CEDIS|REMO|AQUILA)\/[0-9a-f]{16}-(principal|miniatura)\.webp$/)
@@ -50,7 +51,10 @@ export async function GET(request: Request) {
       p_busqueda: url.searchParams.get('q') || '', p_proveedor: url.searchParams.get('proveedor') || null, p_limite: limite, p_offset: offset,
     })
     if (error) throw error
-    return Response.json({ ok: true, catalogo: data }, { headers: { 'Cache-Control': 'private, no-store' } })
+    // La base de datos sólo entrega costos con el permiso del ojo (fastlook_costos_proveedor_protegidos.sql). Defensa extra:
+    // si la respuesta no lo confirma (p. ej. RPC anterior a la migración), la API los quita igual.
+    const catalogo = data?.costos_visibles === true ? data : ocultarCostosCatalogo(data)
+    return Response.json({ ok: true, catalogo }, { headers: { 'Cache-Control': 'private, no-store' } })
   } catch (error) { return respuestaError(error) }
 }
 
