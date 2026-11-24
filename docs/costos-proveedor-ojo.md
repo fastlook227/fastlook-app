@@ -10,6 +10,7 @@ El precio de venta siempre se ve. Los costos de proveedor solo se muestran a un 
 |---|---|
 | Migración: tablas, RPC del ojo, catálogo y sugerencias protegidos, `devoluciones` por columnas | `fastlook_costos_proveedor_protegidos.sql` |
 | Reversión a la Fase D | `fastlook_costos_proveedor_protegidos_rollback.sql` |
+| Correctiva: mínimo 8 caracteres (antes 12), con su reversión | `fastlook_costos_contrasena_8.sql`, `fastlook_costos_contrasena_8_rollback.sql`, `consultas/preflight_costos_contrasena_8.sql`, `consultas/verificacion_costos_contrasena_8.sql` |
 | Preflight y verificación (solo lectura) | `consultas/preflight_costos_proveedor.sql`, `consultas/verificacion_costos_proveedor.sql` |
 | Botón de ojo compartido | `components/costos/ControlCostosProveedor.tsx` (Catálogo y Sugerencias de precio) |
 | Fijar o cambiar la contraseña | `scripts/configurar-contrasena-costos.mjs` |
@@ -18,11 +19,12 @@ El precio de venta siempre se ve. Los costos de proveedor solo se muestran a un 
 ## Cómo funciona
 
 - **Contraseña.**
+  - De 8 a 200 caracteres (lo exigen el script y la base de datos).
   - Se guarda solo su hash bcrypt (pgcrypto, costo 12) en `costos_proveedor_config`, una tabla sin permisos para la app.
   - Nunca está en el código, en GitHub ni en Vercel.
 - **Fijarla o cambiarla.**
   - El dueño, desde el SQL Editor, autoriza a un Admin durante 10 minutos con `autorizar_contrasena_costos_proveedor('<correo>')`. La app no puede ejecutar esa función.
-  - Ese Admin corre `scripts/configurar-contrasena-costos.mjs`, que pide la contraseña sin mostrarla.
+  - Ese Admin corre `scripts/configurar-contrasena-costos.mjs`, que pide su contraseña de cuenta y la de costos sin mostrarlas. Ninguna va en variables de entorno: PowerShell expande `$` y `` ` `` entre comillas dobles y guarda cada comando en su historial en texto plano.
   - La autorización se consume al usarla, y cambiar la contraseña cierra todos los permisos abiertos.
 - **Desbloquear** (`desbloquear_costos_proveedor`).
   - Solo para un Admin activo; un Vendedor recibe 42501.
@@ -79,3 +81,26 @@ No cambia: el precio de venta, `costo × 1.30`, la oferta vigente, las ventas, l
 - Retira las funciones del ojo y vuelve a dar a `authenticated` la lectura por tabla de `devoluciones`.
 - Conserva las tablas `costos_proveedor_*`, así que se puede reinstalar sin reconfigurar. El borrado definitivo es opcional y está comentado al final del archivo.
 - Es repetible. La app nueva sigue funcionando: el ojo desaparece y la API oculta los costos por su cuenta.
+
+## Cambio a mínimo 8 caracteres (requiere autorización en cada paso)
+
+Solo cambia `configurar_contrasena_costos_proveedor`. El hash guardado, el desbloqueo, los 15 minutos y el bloqueo tras 5 fallos siguen igual.
+
+1. **Preflight** (`consultas/preflight_costos_contrasena_8.sql`): todas las filas en `ok`.
+2. **Migración** `fastlook_costos_contrasena_8.sql` en el SQL Editor. Es atómica y repetible.
+3. **Verificación** (`consultas/verificacion_costos_contrasena_8.sql`): todas las filas en `ok`.
+4. **Configurar la contraseña** (paso 5 de la instalación):
+   - SQL Editor: `select public.autorizar_contrasena_costos_proveedor('<tu correo>');`
+   - Antes de 10 minutos, en PowerShell, desde la carpeta del proyecto. Usa comillas simples y escribe solo valores públicos:
+
+     ```powershell
+     $env:SUPABASE_URL='https://<ref>.supabase.co'
+     $env:SUPABASE_ANON_KEY='<anon o publishable>'
+     $env:FASTLOOK_EMAIL='<tu correo Admin>'
+     node scripts/configurar-contrasena-costos.mjs
+     ```
+
+   - Teclea las contraseñas cuando te las pida; no se muestran. Ctrl+C cancela. No lo ejecutes con tubería (`|`).
+   - Luego: `Remove-Item Env:SUPABASE_ANON_KEY, Env:FASTLOOK_EMAIL, Env:SUPABASE_URL; Clear-Host`.
+
+**Reversión:** `fastlook_costos_contrasena_8_rollback.sql` vuelve a exigir 12 caracteres para *fijar* una contraseña nueva. La de 8 ya configurada sigue desbloqueando.

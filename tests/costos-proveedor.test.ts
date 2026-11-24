@@ -65,4 +65,12 @@ test('ningún archivo del navegador ni script contiene la contraseña, un hash o
   assert.match(script, /rol !== 'anon'/, 'rechaza service_role y sb_secret_')
   assert.match(script, /supabase\.rpc\('configurar_contrasena_costos_proveedor', \{ p_nueva: nueva \}\)/)
   assert.doesNotMatch(script, /console\.log\([^)]*nueva/, 'nunca imprime la contraseña')
+  assert.match(script, /nueva\.length < 8 \|\| nueva\.length > 200/, 'mínimo 8 en el script, igual que en SQL')
+  assert.match(leer('fastlook_costos_contrasena_8.sql'), /length\(p_nueva\) < 8 or length\(p_nueva\) > 200/)
+  // PowerShell: contraseñas tecleadas ocultas (no en $env: ni en el historial), Ctrl+C sale, sin historial de líneas, sin tubería.
+  assert.doesNotMatch(script, /process\.env\.FASTLOOK_PASSWORD/)
+  assert.match(script, /password: cuenta/)
+  assert.match(script, /rl\.on\('SIGINT'/)
+  assert.match(script, /historySize: 0/)
+  assert.match(script, /!process\.stdin\.isTTY/)
 })

@@ -20,7 +20,7 @@ const MIGRACIONES = ['fastlook_ventas_tickets_estado.sql', 'fastlook_venta_rapid
   'fastlook_inventario_stock_negativo.sql', 'fastlook_catalogo_proveedores.sql', 'fastlook_venta_flexible_proveedores.sql', 'fastlook_catalogo_piloto_seguro.sql']
 const ADMIN = '00000000-0000-4000-8000-00000000000a', ADMIN2 = '00000000-0000-4000-8000-00000000000d', VEND = '00000000-0000-4000-8000-00000000000b'
 const EXT = '20000000-0000-4000-8000-000000000001', IMP = '30000000-0000-4000-8000-000000000001'
-const CLAVE = `prueba-${randomBytes(9).toString('base64url')}`  // aleatoria en cada ejecución; ninguna contraseña real en el repositorio
+const CLAVE = randomBytes(6).toString('base64url')  // 8 caracteres (el mínimo), aleatoria en cada ejecución; ninguna contraseña real en el repositorio
 const k = (n) => `40000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 
 let db
@@ -63,6 +63,15 @@ test('instala sobre las Fases B–E: preflight en verde, migración repetible, v
   antes = await huella()
   await db.exec(archivo('fastlook_costos_proveedor_protegidos.sql'))
   await db.exec(archivo('fastlook_costos_proveedor_protegidos.sql'))  // repetible
+  // Correctiva: mínimo 8. Preflight y verificación en verde; repetible; la reversión vuelve a 12 y se reaplica.
+  const sinOk = async (ruta) => (await filas(ruta)).filter((f) => !f.ok).map((f) => f.control)
+  assert.deepEqual(await sinOk('consultas/preflight_costos_contrasena_8.sql'), [])
+  await db.exec(archivo('fastlook_costos_contrasena_8.sql')); await db.exec(archivo('fastlook_costos_contrasena_8.sql'))
+  assert.deepEqual(await sinOk('consultas/verificacion_costos_contrasena_8.sql'), [])
+  await db.exec(archivo('fastlook_costos_contrasena_8_rollback.sql'))
+  assert.ok((await sinOk('consultas/verificacion_costos_contrasena_8.sql')).includes('mínimo 8 y máximo 200'), 'la reversión restaura el mínimo de 12')
+  assert.deepEqual(await sinOk('consultas/preflight_costos_contrasena_8.sql'), [])
+  await db.exec(archivo('fastlook_costos_contrasena_8.sql'))
   assert.deepEqual((await db.exec(bloque1('consultas/verificacion_costos_proveedor.sql'))).at(-1).rows.filter((f) => !f.ok).map((f) => f.control), [])
   const verificacion = archivo('consultas/verificacion_costos_proveedor.sql')
   const bloque2 = verificacion.slice(verificacion.indexOf('-- BLOQUE 2'))
@@ -90,6 +99,8 @@ test('la contraseña sólo la fija un Admin autorizado por el dueño (SQL Editor
   await falla(rpc(ADMIN2, 's1', 'public.configurar_contrasena_costos_proveedor($1)', [CLAVE]), /SIN_AUTORIZACION/, 'otro Admin no aprovecha la autorización')
   await falla(rpc(VEND, 's1', 'public.configurar_contrasena_costos_proveedor($1)', [CLAVE]), /SIN_AUTORIZACION/)
   await falla(rpc(ADMIN, 's1', 'public.configurar_contrasena_costos_proveedor($1)', ['corta']), /CONTRASENA_INVALIDA/)
+  await falla(rpc(ADMIN, 's1', 'public.configurar_contrasena_costos_proveedor($1)', [CLAVE.slice(0, 7)]), /CONTRASENA_INVALIDA: Usa entre 8/, '7 caracteres no')
+  await falla(rpc(ADMIN, 's1', 'public.configurar_contrasena_costos_proveedor($1)', ['x'.repeat(201)]), /CONTRASENA_INVALIDA/)
   assert.equal((await rpc(ADMIN, 's1', 'public.configurar_contrasena_costos_proveedor($1)', [CLAVE])).ok, true)
   await falla(rpc(ADMIN, 's1', 'public.configurar_contrasena_costos_proveedor($1)', [CLAVE]), /SIN_AUTORIZACION/, 'la autorización se consume')
   const { hash } = await uno('select hash from public.costos_proveedor_config')
