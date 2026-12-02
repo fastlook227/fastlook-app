@@ -32,6 +32,9 @@ interface Props {
   onEnter: () => void
   onAbrirPersonalizado: () => void
   accionesBusqueda: ReactNode
+  escanerFoto?: ReactNode
+  // Resultados del catálogo de proveedores (buscador universal); sólo se muestran al buscar.
+  resultadosProveedores?: ReactNode
 }
 
 export default function VentaRapida(props: Props) {
@@ -50,7 +53,7 @@ export default function VentaRapida(props: Props) {
   const agregar = (producto: Producto) => { props.onAgregar(producto); enfocarBuscador() }
   return <div className="fl-quick-sale">
     <div className="fl-quick-sale-main">
-      <FiltrosProductos contexto="venta" productos={props.productos} busqueda={props.busqueda} filtros={props.filtros} totalResultados={props.resultados.length} esAdmin={props.esAdmin} inputRef={buscadorRef} onBusqueda={props.onBusqueda} onFiltros={props.onFiltros} onEnter={props.onEnter} accionesBusqueda={props.accionesBusqueda} accionesFiltros={<><button type="button" className="fl-filter-scanner" onClick={(evento) => props.onEscanear(evento.currentTarget)}><ScanLine size={17} />Cámara</button><label className="fl-filter-continuous"><input type="checkbox" checked={props.scannerContinuo} onChange={(e) => props.onScannerContinuo(e.target.checked)} />Continuo</label></>} />
+      <FiltrosProductos contexto="venta" productos={props.productos} busqueda={props.busqueda} filtros={props.filtros} totalResultados={props.resultados.length} esAdmin={props.esAdmin} inputRef={buscadorRef} onBusqueda={props.onBusqueda} onFiltros={props.onFiltros} onEnter={props.onEnter} accionesBusqueda={props.accionesBusqueda} escanerFoto={props.escanerFoto} accionesFiltros={<><button type="button" className="fl-filter-scanner" onClick={(evento) => props.onEscanear(evento.currentTarget)}><ScanLine size={17} />Cámara</button><label className="fl-filter-continuous"><input type="checkbox" checked={props.scannerContinuo} onChange={(e) => props.onScannerContinuo(e.target.checked)} />Continuo</label></>} />
 
       {props.feedback && <div className={`fl-quick-feedback is-${props.feedback.tipo}`} role="status"><strong>{props.feedback.mensaje}</strong>{props.feedback.nombre && <span>{props.feedback.nombre}</span>}{props.feedback.cantidad !== undefined && <small>Cantidad: {props.feedback.cantidad}</small>}</div>}
 
@@ -58,7 +61,8 @@ export default function VentaRapida(props: Props) {
       {!hayExploracion && ultimos.length > 0 && <CarruselProductos titulo="Últimos vendidos" productos={ultimos} onAgregar={agregar} limitarStock={props.limitarStock} procesando={props.procesando} mostrarPersonalizado={props.esAdmin && frecuentes.length === 0} onAbrirPersonalizado={props.onAbrirPersonalizado} />}
       {!hayExploracion && frecuentes.length === 0 && ultimos.length === 0 && props.esAdmin && <section className="fl-quick-products"><h3>Productos</h3><div><TarjetaProductoPersonalizado onSeleccionar={props.onAbrirPersonalizado} /></div></section>}
 
-      {hayExploracion && <section className="fl-quick-results"><header><h3>Resultados</h3><span>{props.resultados.length}</span></header><div className="fl-product-grid">{props.esAdmin && <TarjetaProductoPersonalizado onSeleccionar={props.onAbrirPersonalizado} />}{listaResultados.visibles.map((producto) => <TarjetaProducto key={producto.id} producto={producto} mostrarCodigo accion="Agregar" disabled={motivoProductoNoVendible(producto, props.limitarStock) !== null || props.procesando} onSeleccionar={agregar} />)}</div>{props.resultados.length > 0 ? <CargarMasProductos visibles={listaResultados.visibles.length} total={listaResultados.total} onCargarMas={listaResultados.cargarMas} /> : <div className="fl-quick-empty"><strong>No encontramos productos para: “{props.busqueda}”</strong><button type="button" onClick={() => props.onBusqueda('')}>Limpiar búsqueda</button></div>}</section>}
+      {hayExploracion && <section className="fl-quick-results"><header><h3>Resultados</h3><span>{props.resultados.length}</span></header><div className="fl-product-grid">{props.esAdmin && <TarjetaProductoPersonalizado onSeleccionar={props.onAbrirPersonalizado} />}{listaResultados.visibles.map((producto) => <TarjetaProducto key={producto.id} producto={producto} mostrarCodigo accion="Agregar" disabled={motivoProductoNoVendible(producto, props.limitarStock) !== null || props.procesando} onSeleccionar={agregar} />)}</div>{props.resultados.length > 0 ? <CargarMasProductos visibles={listaResultados.visibles.length} total={listaResultados.total} onCargarMas={listaResultados.cargarMas} /> : <div className="fl-quick-empty"><strong>No encontramos productos {props.resultadosProveedores ? 'del inventario ' : ''}para: “{props.busqueda}”</strong><button type="button" onClick={() => props.onBusqueda('')}>Limpiar búsqueda</button></div>}</section>}
+      {hayExploracion && props.resultadosProveedores}
     </div>
   </div>
 }

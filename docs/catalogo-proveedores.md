@@ -88,3 +88,145 @@ El rollback es repetible y la migración puede reaplicarse después: los respald
   - Una sola conexión: **no prueba concurrencia, RLS de Supabase ni JWT reales**.
 - `scripts/staging/prueba-venta-flexible-staging.mjs`: concurrencia, RLS y JWT reales; sólo staging.
 - `cd fastlook-pos-bridge && npm test`: ticket térmico con devoluciones.
+
+## Fase E: preparación de catálogos e imágenes (reproducible, sin tocar producción)
+
+Niveles comerciales confirmados (2026-11-20): **REMO = LISTA, AQUILA = 15 %, CEDIS = MAYOREO**. Precio sugerido =
+`costo del nivel x 1.30`, en centavos con redondeo a la mitad hacia arriba, igual en Python (`Decimal`), navegador
+(centavos enteros) y PostgreSQL (`numeric`). Ejemplo: 16.15 x 1.30 = 20.995 → **21.00**; la aritmética flotante daría 20.99.
+
+Fuentes en `C:\DOWLAND\Trabajo\FAST LOOK\Cotizaciones y proveedores`; salidas en `C:\DOWLAND\Trabajo\FAST LOOK\Catalogos FAST LOOK`.
+
+```powershell
+# 1. Vista previa (aplica el nivel comercial; registros sin costo en ese nivel quedan bloqueados)
+python scripts/preparar_catalogos_proveedores.py CEDIS "<fuente>.xlsx" vistas-previas/preview-cedis.json
+# 2. Verificación INDEPENDIENTE contra la fuente → preview-*.json.verificacion.json (requisito para cargar)
+python scripts/verificar_catalogo_contra_fuente.py CEDIS "<fuente>.xlsx" vistas-previas/preview-cedis.json
+# 3. Fotos originales: asociación por celda o posición, WebP, manifest con estado y confianza
+python scripts/preparar_imagenes_catalogos.py CEDIS "<fuente>.xlsx" vistas-previas/preview-cedis.json imagenes
+# 4. Piloto: sólo códigos limpios y de bajo costo
+python scripts/armar_piloto_catalogo.py vistas-previas/preview-cedis.json piloto-fase-e/piloto-cedis.json ABR3-022,AJU1-032 --tope-costo 300
+# 5. Simulaciones (no usan red)
+node scripts/subir-imagenes-catalogo.mjs imagenes/manifest-cedis.json --codigos ABR3-022,AJU1-032
+node scripts/importar-catalogo-proveedor.mjs simular piloto-fase-e/piloto-cedis.json --imagenes imagenes/manifest-cedis.json
+```
+
+Estados de imagen: `ASIGNABLE` (una sola imagen en la celda o franja del producto, no compartida; única que se publica),
+`COMPARTIDA` (la misma foto en 2 a 19 códigos: revisión), `GENERICA` (en 20 o más códigos: marcador "NO IMAGEN" del proveedor),
+`AMBIGUA`, `SIN_IMAGEN` e `INVALIDA`. Una foto nunca se usa para deducir código, variante ni compatibilidades. Sin foto
+verificada, la tarjeta muestra el marcador neutral "Sin fotografía del proveedor".
+
+Storage: bucket público `catalogo-proveedores` (`fastlook_catalogo_imagenes_storage.sql`).
+- Rutas: `<PROVEEDOR>/<sha16>-principal.webp` y `-miniatura.webp`. El nombre es el hash del original: estable, sin duplicados y reintentable.
+- Sólo un Admin activo sube; nadie actualiza, borra ni lista por la API.
+- Límites: 512 KB por archivo y sólo WebP.
+- Las fotos del inventario FAST LOOK (bucket `productos`) no se tocan.
+
+Pruebas: `python -m unittest discover -s tests/catalogos` (con `FASTLOOK_CATALOGOS_FUENTES` también lee los originales) y
+`node --test tests/sql/integracion-catalogo-piloto.mjs` (PGlite). PGlite no prueba el servicio real de Storage, PostgREST, JWT ni concurrencia.
+
+## Importación completa por partes (CEDIS, AQUILA y REMO)
+
+El piloto usó una importación por archivo. Para miles de artículos eso no es seguro: `publicar_importacion_catalogo` procesa toda la importación en **una sola transacción**, con comprobaciones por fila, y Supabase corta cada RPC de `authenticated` a los 8 s. Además, un solo registro ambiguo PENDIENTE bloquea la publicación de todo el archivo. Por eso cada proveedor se divide en **partes de 250 artículos limpios**, y cada parte es una importación propia. No cambia ningún SQL de Production ni la app.
+
+| Pieza | Archivo |
+|---|---|
+| Armar partes, revisión y reporte (sin red) | `scripts/armar_lotes_catalogo.py` |
+| Cargar, aprobar, publicar y verificar parte a parte | `scripts/importar-catalogo-proveedor.mjs partes` |
+| Preflight y verificación (solo lectura) | `consultas/preflight_importacion_completa.sql`, `consultas/verificacion_importacion_completa.sql` |
+| ¿Production tiene las versiones locales de las migraciones? | `consultas/auditoria_migraciones_instaladas.sql` |
+| Pruebas | `tests/sql/integracion-importacion-completa.mjs` (PGlite: interrupción, reanudación, coincidencia, doble ejecución), `tests/catalogos/test_armar_lotes_catalogo.py` |
+
+**Garantías:**
+
+- Solo entran registros limpios. Los ambiguos, los de código repetido, los de código con `* ( )` (la base de datos los marcaría ambiguos), los que no tienen costo en el nivel confirmado y los que exceden un límite de la API van a `revision.json` y **no se cargan**.
+- Los artículos del piloto se excluyen; volver a publicarlos duplicaría sus ofertas.
+- Cada registro de una parte debe ser **idéntico** al de la vista previa verificada contra la fuente. Si la vista previa cambió después de verificarla, no se carga.
+- Las partes son deterministas: su identidad es el SHA-256 de sus registros, e INICIAR reutiliza la importación. Repetir no crea nada nuevo, y una parte PUBLICADA se comprueba y se salta. `plan.json` impide rearmar las partes con otro contenido.
+- Si se interrumpe, se reanuda desde `<parte>.estado.json`. Se aprueban solo los PENDIENTES, y una parte no se publica a medias.
+- La ejecución se detiene **antes de publicar** una parte con códigos que ya existen en el inventario, e imprime el comando `resolver` de cada uno. Tú decides si es el mismo producto o uno distinto.
+- La sesión se renueva sola en corridas de más de una hora.
+- Nunca se tocan `productos`, ventas, tickets, devoluciones, movimientos ni el Corte. La «linea base» del preflight debe salir idéntica en cada verificación.
+
+**Orden:** REMO → CEDIS → AQUILA.
+
+- REMO tiene los datos más uniformes (un nivel, sin ambiguos ni duplicados): valida el proceso a escala con el menor riesgo. Hay un punto de control tras su primera parte.
+- CEDIS tiene la carga más pesada (9 niveles: 16,533 ofertas).
+- AQUILA solo publica sus 315 artículos limpios. Sus 317 ambiguos requieren revisión manual en otra fase.
+
+### Secuencia (requiere autorización en cada paso)
+
+```powershell
+# 0. (Ya hecho localmente; repetible, mismo resultado) Armar partes. B = carpeta de catálogos.
+$B = 'C:\DOWLAND\Trabajo\FAST LOOK\Catalogos FAST LOOK'
+foreach ($p in 'remo','cedis','aquila') {
+  python -I scripts/armar_lotes_catalogo.py "$B\vistas-previas\preview-$p.json" "$B\imagenes\manifest-$p.json" "$B\importacion-completa" --piloto "$B\piloto-fase-e\piloto-$p.json"
+}
+```
+
+1. **SQL Editor (solo lectura):** `consultas/auditoria_migraciones_instaladas.sql` y `consultas/preflight_importacion_completa.sql`. Todas las filas deben salir en `ok`. Guarda la «linea base».
+2. **SQL Editor (solo lectura):** `importacion-completa\<PROVEEDOR>\coincidencias.sql`. Lista los códigos que ya existen en el inventario; ve decidiendo cada uno (vincular o distinto).
+3. **Variables de la sesión.** Usa comillas simples. La contraseña se pide oculta y no queda en el historial:
+
+```powershell
+$env:FASTLOOK_URL='https://<app>.vercel.app'; $env:SUPABASE_URL='https://<ref>.supabase.co'; $env:SUPABASE_ANON_KEY='<anon o publishable>'; $env:FASTLOOK_EMAIL='<correo Admin>'
+$s = Read-Host 'Contraseña FAST LOOK' -AsSecureString; $env:FASTLOOK_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)); Remove-Variable s
+```
+
+4. **Por proveedor** (REMO: `remo`/`REMO`, 3108 fotos; CEDIS: 1661; AQUILA: 332):
+
+```powershell
+# 4a. Fotos: simular y luego subir (se detiene al primer fallo; reanudable con el mismo comando)
+node scripts/subir-imagenes-catalogo.mjs "$B\imagenes\manifest-remo-completo.json"
+node scripts/subir-imagenes-catalogo.mjs "$B\imagenes\manifest-remo-completo.json" --esperar 3108 --ejecutar
+# 4b. Partes: simular (sin red), punto de control con la parte 1, revisar la app, y luego el resto
+node scripts/importar-catalogo-proveedor.mjs partes "$B\importacion-completa\REMO\plan.json" --imagenes "$B\imagenes\manifest-remo-completo.json"
+node scripts/importar-catalogo-proveedor.mjs partes "$B\importacion-completa\REMO\plan.json" --imagenes "$B\imagenes\manifest-remo-completo.json" --hasta 1 --ejecutar
+node scripts/importar-catalogo-proveedor.mjs partes "$B\importacion-completa\REMO\plan.json" --imagenes "$B\imagenes\manifest-remo-completo.json" --ejecutar
+```
+
+   - La simulación sin red muestra el estado **local** (`<parte>.estado.json`). `--comprobar` (sólo lectura, con credenciales) lo contrasta con Production. Con `--ejecutar`, antes de escribir en cada parte, el script lee Production y exige que la importación del estado local sea esa misma parte (SHA-256 y proveedor). Si el estado local dice publicada y Production no, o si el identificador no existe o es de otra parte, se detiene con `INCONSISTENCIA` sin escribir nada.
+   - **Omitir lo que ya existe en el inventario.** Esta decisión corresponde al dueño. Los artículos omitidos no se vinculan y el producto del inventario no se toca.
+     1. Ejecuta `coincidencias-json.sql` del plan (solo lectura) y guarda la celda como `exclusiones-inventario.json`.
+     2. Vuelve a armar en una carpeta **nueva** con `--excluir <ese archivo> --manifest-salida <imagenes>\manifest-<prov>-sin-coincidencias.json`.
+     - Las partes modificadas reciben un nuevo SHA-256. Las fotos de los artículos omitidos no entran en el nuevo manifiesto.
+     - `revision.json` los registra como `EXCLUIDO_INVENTARIO`, con el producto del inventario con el que coinciden.
+     - `verificacion.sql` es la verificación general con las cifras de ese plan solo para ese proveedor, más una fila que exige que ninguno de los códigos omitidos se haya publicado.
+     - El plan anterior no se usa: si se usara, se detendría por coincidencias antes de publicar.
+   - `partes --ejecutar` se niega a publicar una parte con fotos del manifest que aún no se han subido y verificado. `--sin-fotos` lo permite a propósito.
+   - **Fotos de una parte ya publicada** (por ejemplo, REMO 7–9): `imagenes <parte-NNN.json> --imagenes <manifest-completo.json>`. Primero lee y muestra el plan. Con `--ejecutar`, solo llama a `asignar_imagen_catalogo`, que cambia la foto y la miniatura de ese artículo.
+     - Antes de escribir exige: la importación de esa parte en estado PUBLICADA, el código aprobado en ella, el artículo del mismo proveedor, no ambiguo y sin otra foto (nunca la reemplaza), y la foto verificada con el SHA-256 del manifest.
+     - Después relee cada artículo. Si se repite, no cambia nada.
+   - Si se detiene por coincidencias (código de salida 2), ejecuta los `resolver … --ejecutar` que imprime, según tu decisión, y repite el último comando.
+   - Al terminar cada proveedor, ejecuta `consultas/verificacion_importacion_completa.sql`. Ese proveedor debe salir `COMPLETO`, las demás filas en `ok` y la «linea base» idéntica.
+
+5. **Al final:** `Remove-Item Env:FASTLOOK_PASSWORD, Env:SUPABASE_ANON_KEY, Env:FASTLOOK_EMAIL, Env:SUPABASE_URL, Env:FASTLOOK_URL`.
+
+**Detente si:**
+
+- alguna fila del preflight o de la verificación no está en `ok`;
+- la «linea base» cambia;
+- aparece `DIFERENTE`;
+- el script reporta publicados ≠ esperados, registros rechazados o ambiguos en la base de datos;
+- o falla la subida de una foto.
+
+**Reversión:** `fastlook_catalogo_revertir_importacion.sql`, una parte a la vez, con el `importacionId` de `<parte>.estado.json`. Borra la parte si sus artículos no tienen ventas, devoluciones ni historial; si los tienen, los desactiva. Nunca toca el inventario. Las fotos de Storage no se borran: no tienen otro efecto que ocupar espacio.
+
+## Buscador universal y escáner por fotografía
+
+- **Generar venta** (rápida y normal) busca en el inventario y, con `NEXT_PUBLIC_VENTA_FLEXIBLE=1`, también en el catálogo de proveedores.
+  - Los resultados de proveedor se muestran debajo de los del inventario, con tarjeta amarilla y el botón «AGREGAR».
+  - Se consultan en el servidor con `buscar_catalogo_venta`: 12 por página, 300 ms después de dejar de escribir y desde 2 caracteres.
+  - Un artículo vinculado a un producto que ya aparece en los resultados del inventario no se repite.
+  - Agregar reutiliza `agregarCatalogoAlCarrito`: el artículo externo no descuenta existencias, y el vinculado se vende como producto FAST LOOK.
+- **Orden de los resultados:** exacta (clave original o código de barras, sin importar mayúsculas, espacios ni separadores), después prefijo de la clave, después parcial. En la parcial, cada palabra debe aparecer en el nombre, la clave, las barras, la marca, la categoría, la descripción o la compatibilidad.
+- **Costos:** la función nunca devuelve costos ni ofertas. El buscador independiente de proveedores (`obtener_catalogo_proveedores`) no cambia.
+- **Botón «Foto»:** está en Generar venta, Inventario, Lista de precios y Catálogo de proveedores.
+  - Lee códigos de barras (detector del navegador o ZXing) y claves impresas (OCR con `tesseract.js`, en el dispositivo).
+  - La imagen no se sube ni se guarda. La cámara se pide solo al pulsar «Tomar foto»; «Elegir imagen» usa una foto existente.
+  - Muestra primero las coincidencias exactas. Las que solo coinciden confundiendo O/0 o I/L/1 aparecen como «Sugerencia aproximada».
+  - Al elegir una coincidencia o una clave detectada se llena el buscador. Nunca agrega al carrito.
+  - La primera lectura de texto descarga el motor OCR desde `cdn.jsdelivr.net` (unos 4 MB, que el navegador guarda).
+- **Instalación (manual, en el SQL Editor):** `fastlook_buscador_universal.sql`, luego `consultas/verificacion_buscador_universal.sql`, con todas las filas en `ok`.
+  - Sin esa migración, la sección de proveedores en Generar venta muestra «El buscador de proveedores aún no está instalado»; la venta de inventario sigue igual.
+  - Reversión: `fastlook_buscador_universal_rollback.sql`.

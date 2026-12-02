@@ -96,6 +96,8 @@ import useNavegacionPOS from '@/hooks/useNavegacionPOS'
 import { construirMovimientosCompletos } from '@/utils/movimientos'
 import { construirPayloadProductoAdmin } from '@/utils/productosAdmin'
 import CatalogoProveedores from '@/components/catalogo-proveedores/CatalogoProveedores'
+import ResultadosProveedoresVenta from '@/components/catalogo-proveedores/ResultadosProveedoresVenta'
+import BotonEscanerFoto from '@/components/escaner/BotonEscanerFoto'
 import SugerenciasPrecio from '@/components/SugerenciasPrecio'
 import type { MotivoPrecio } from '@/types'
 
@@ -681,6 +683,7 @@ const fetchMovimientosClientes = async () => {
   }, [productosActivos, busquedaInventario, filtrosInventario, usuarioRol, productoEscaneadoInventarioId])
   const listaVenta = useListaProgresiva(productosVentaFiltrados)
   const listaInventario = useListaProgresiva(productosInventarioFiltrados)
+  const idsInventarioVenta = useMemo(() => new Set(productosVentaFiltrados.map((p) => p.id)), [productosVentaFiltrados])
 
   const clientesFiltrados = clientes.filter((c) => {
   const texto = busquedaClientes.toLowerCase()
@@ -822,7 +825,8 @@ const fetchMovimientosClientes = async () => {
     establecerEstadoVentas(actualizarVenta(estadoVentasRef.current, ventaId, (venta) => ({ ...venta, carrito: cambiarMotivoPrecioLinea(venta.carrito, id, motivo), updatedAt: Date.now() })))
   }
 
-  const agregarCatalogoAlCarrito = (producto: ProductoCatalogoProveedor) => {
+  // Desde el catálogo independiente o desde el buscador universal de Generar venta (sin costos ni ofertas).
+  const agregarCatalogoAlCarrito = (producto: Pick<ProductoCatalogoProveedor, 'id' | 'ambiguo' | 'inventario_producto_id' | 'codigo_original' | 'nombre' | 'proveedor_nombre' | 'imagen_url' | 'imagen_thumbnail_url'> & { precio_venta?: number | null; precio_venta_sugerido?: number | null }) => {
     if (!VENTA_FLEXIBLE || producto.ambiguo) return
     // Vinculado: se vende como producto FAST LOOK para descontar su inventario real.
     if (producto.inventario_producto_id) {
@@ -1663,6 +1667,10 @@ const abrirWhatsAppCliente = (cliente: Cliente) => {
     {}
   )
   const procesandoCarritoActivo = procesandoVenta && ventaProcesandoIdRef.current === ventaActiva.id
+  // Buscador universal de Generar venta: la foto sólo llena el buscador; el catálogo de proveedores aparece si la venta
+  // flexible está activa (sin ella, un artículo externo no se puede cobrar).
+  const botonFotoVenta = <BotonEscanerFoto productos={productosActivos} incluirProveedores={VENTA_FLEXIBLE} onElegir={setBusquedaVenta} />
+  const resultadosProveedoresVenta = VENTA_FLEXIBLE ? <ResultadosProveedoresVenta busqueda={busquedaVenta} idsInventario={idsInventarioVenta} deshabilitado={procesandoCarritoActivo} onAgregar={agregarCatalogoAlCarrito} /> : null
 
   const generarMensajeCompra = (proveedor: string, productosProveedor: any[]) => {
     let mensaje = `Hola, necesito cotizar/resurtir estos productos para Fast Look:\n\n`
@@ -1787,6 +1795,7 @@ const abrirWhatsAppCliente = (cliente: Cliente) => {
               if (normalizado && productosPorCodigoBarras.has(normalizado)) setBusqueda(normalizado)
             }}
             onEscanear={(disparador) => abrirScanner('precios', disparador)}
+            escanerFoto={<BotonEscanerFoto productos={productosActivos} onElegir={setBusqueda} />}
             styles={styles}
           />
         )}
@@ -1828,6 +1837,8 @@ const abrirWhatsAppCliente = (cliente: Cliente) => {
       onScannerContinuo={setScannerContinuo}
       onEnter={() => manejarCodigoDetectado(busquedaVenta, 'venta')}
       onAbrirPersonalizado={() => setTab('productos-personalizados')}
+      escanerFoto={botonFotoVenta}
+      resultadosProveedores={resultadosProveedoresVenta}
       accionesBusqueda={<div className="fl-sale-mode" role="group" aria-label="Modo de venta"><button type="button" className="is-active" onClick={() => setModoVenta('rapida')}>Venta rápida</button><button type="button" onClick={() => setModoVenta('normal')}>Venta normal</button></div>}
     /> : <>
 
@@ -1844,6 +1855,7 @@ const abrirWhatsAppCliente = (cliente: Cliente) => {
       onBusqueda={setBusquedaVenta}
       onFiltros={setFiltrosVenta}
       onEnter={() => manejarCodigoDetectado(busquedaVenta, 'venta')}
+      escanerFoto={botonFotoVenta}
       accionesBusqueda={<div className="fl-sale-mode" role="group" aria-label="Modo de venta"><button type="button" onClick={() => setModoVenta('rapida')}>Venta rápida</button><button type="button" className="is-active" onClick={() => setModoVenta('normal')}>Venta normal</button></div>}
       accionesFiltros={<><button type="button" className="fl-filter-scanner" onClick={(evento) => abrirScanner('venta', evento.currentTarget)}><ScanLine size={17} />Cámara</button><label className="fl-filter-continuous"><input type="checkbox" checked={scannerContinuo} onChange={(evento) => setScannerContinuo(evento.target.checked)} />Continuo</label></>}
     />
@@ -1859,6 +1871,7 @@ const abrirWhatsAppCliente = (cliente: Cliente) => {
 
     <div className="fl-product-grid">{usuarioRol === 'Admin' && <TarjetaProductoPersonalizado onSeleccionar={() => setTab('productos-personalizados')} />}{listaVenta.visibles.map((p) => <TarjetaProducto key={p.id} producto={p} accion="Añadir al ticket" disabled={procesandoCarritoActivo || motivoProductoNoVendible(p, !VENTA_FLEXIBLE) !== null} onSeleccionar={(producto) => { agregarAlCarrito(producto) }} />)}</div>
     <CargarMasProductos visibles={listaVenta.visibles.length} total={listaVenta.total} onCargarMas={listaVenta.cargarMas} />
+    {resultadosProveedoresVenta}
 
     </>}
     {carritoAbierto && (
@@ -1987,6 +2000,7 @@ const abrirWhatsAppCliente = (cliente: Cliente) => {
               onBusqueda={(valor) => { setProductoEscaneadoInventarioId(null); setBusquedaInventario(valor) }}
               onFiltros={(valor) => { setProductoEscaneadoInventarioId(null); setFiltrosInventario(valor) }}
               onEnter={() => manejarCodigoDetectado(busquedaInventario, 'inventario')}
+              escanerFoto={<BotonEscanerFoto productos={productosActivos} onElegir={(valor) => { setProductoEscaneadoInventarioId(null); setBusquedaInventario(valor) }} />}
             />
 
             <div className="fl-product-grid">{listaInventario.visibles.map((p) => (

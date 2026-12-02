@@ -7,6 +7,7 @@ import { supabase } from '@/lib/supabase'
 import type { ProductoCatalogoProveedor, ResumenCatalogoProveedor } from '@/types/catalogoProveedores'
 import ImagenProducto from '@/components/ImagenProducto'
 import ControlCostosProveedor from '@/components/costos/ControlCostosProveedor'
+import BotonEscanerFoto from '@/components/escaner/BotonEscanerFoto'
 
 export default function CatalogoProveedores({ onAgregar, ventaHabilitada }: { onAgregar: (producto: ProductoCatalogoProveedor) => void; ventaHabilitada: boolean }) {
   const [catalogo, setCatalogo] = useState<ResumenCatalogoProveedor>({ productos: [], proveedores: [], es_admin: false })
@@ -44,6 +45,7 @@ export default function CatalogoProveedores({ onAgregar, ventaHabilitada }: { on
       <label><Search size={18} /><input value={busqueda} onChange={(e) => setBusqueda(e.target.value)} placeholder="Nombre, código, categoría o compatibilidad" /></label>
       <select value={proveedor} onChange={(e) => setProveedor(e.target.value)} aria-label="Proveedor"><option value="">Todos los proveedores</option>{catalogo.proveedores.map((p) => <option key={p.id} value={p.clave}>{p.nombre}</option>)}</select>
       <button type="button" onClick={() => void cargar()} disabled={cargando}><RefreshCw size={17} />Actualizar</button>
+      <BotonEscanerFoto incluirProveedores onElegir={setBusqueda} />
       <ControlCostosProveedor estado={{ disponible: Boolean(catalogo.desbloqueo_disponible), visibles: Boolean(catalogo.costos_visibles), expira: catalogo.costos_expiran ?? null }} onCambio={recargar} />
     </div>
     {error && <p className="fl-supplier-error" role="alert"><AlertTriangle />{error}</p>}

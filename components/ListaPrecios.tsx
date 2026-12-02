@@ -1,6 +1,6 @@
 'use client'
 
-import type { CSSProperties } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { ScanLine } from 'lucide-react'
 import type { Producto } from '@/types'
 import TarjetaProducto from '@/components/TarjetaProducto'
@@ -13,6 +13,7 @@ interface ListaPreciosProps {
   onCambiarBusqueda: (busqueda: string) => void
   onConfirmarBusqueda: (busqueda: string) => void
   onEscanear: (disparador: HTMLButtonElement) => void
+  escanerFoto?: ReactNode
   styles: {
     input: CSSProperties
     card: CSSProperties
@@ -26,13 +27,14 @@ export default function ListaPrecios({
   onCambiarBusqueda,
   onConfirmarBusqueda,
   onEscanear,
+  escanerFoto,
   styles,
 }: ListaPreciosProps) {
   const lista = useListaProgresiva(productosFiltrados)
   return (
     <>
       <h2>Lista de precios completa</h2>
-      <div className="fl-scanner-actions"><button type="button" onClick={(evento) => onEscanear(evento.currentTarget)}><ScanLine size={18} />Escanear</button></div>
+      <div className="fl-scanner-actions"><button type="button" onClick={(evento) => onEscanear(evento.currentTarget)}><ScanLine size={18} />Escanear</button>{escanerFoto}</div>
       <input
         style={styles.input}
         placeholder="Buscar producto..."

@@ -1,6 +1,6 @@
 import type { Producto } from '../types/index.ts'
 // @ts-expect-error Node ejecuta las pruebas TypeScript nativas y requiere la extensión explícita.
-import { filtrarProductosPorBusqueda, normalizarCodigoBarras, normalizarTextoBusqueda } from './busqueda.ts'
+import { esCodigoExacto, filtrarProductosPorBusqueda, normalizarCodigoBarras, normalizarTextoBusqueda } from './busqueda.ts'
 
 export type EstadoStockProducto = 'todos' | 'con-stock' | 'sin-stock' | 'stock-bajo'
 export type EstadoBarcodeProducto = 'todos' | 'con-barcode' | 'sin-barcode' | 'interno' | 'comercial'
@@ -129,7 +129,8 @@ export const aplicarFiltrosProductos = (
       if (opciones.permitirCosto && !cumpleRango(Number(producto.costo ?? 0), filtros.costoMin, filtros.costoMax)) return false
       return true
     })
-    .sort((a, b) => compararProductos(a.producto, b.producto, filtros.orden) || a.indice - b.indice)
+    // Un código exacto va primero; después, el orden elegido.
+    .sort((a, b) => Number(esCodigoExacto(b.producto, busqueda)) - Number(esCodigoExacto(a.producto, busqueda)) || compararProductos(a.producto, b.producto, filtros.orden) || a.indice - b.indice)
     .map(({ producto }) => producto)
 }
 
