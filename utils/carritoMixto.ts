@@ -6,7 +6,7 @@ export const esLineaInventario = (linea: CarritoLinea): linea is Extract<Carrito
 export const esLineaPersonalizada = (linea: CarritoLinea): linea is LineaPersonalizada => linea.tipoLinea === 'personalizado'
 export const esLineaCatalogo = (linea: CarritoLinea): linea is LineaCatalogoProveedor => linea.tipoLinea === 'catalogo'
 export const crearLineaInventario = (producto: Producto, cantidad = 1): CarritoLinea => ({ tipoLinea: 'inventario', producto, cantidad })
-export const crearLineaCatalogo = (linea: Omit<LineaCatalogoProveedor, 'tipoLinea' | 'cantidad'>): LineaCatalogoProveedor => ({ tipoLinea: 'catalogo', cantidad: 1, ...linea })
+export const crearLineaCatalogo = (linea: Omit<LineaCatalogoProveedor, 'tipoLinea' | 'cantidad'> & { cantidad?: number }): LineaCatalogoProveedor => ({ tipoLinea: 'catalogo', ...linea, cantidad: Math.max(1, Math.trunc(linea.cantidad ?? 1) || 1) })
 export const obtenerCantidadLinea = (linea: CarritoLinea) => linea.cantidad
 export const obtenerPrecioLinea = (linea: CarritoLinea) => esLineaInventario(linea) ? Number(linea.precioUnitarioCobrado ?? linea.producto.precio) : esLineaCatalogo(linea) ? linea.precioUnitarioCobrado : linea.precioUnitarioMostrado
 export const obtenerTotalLinea = (linea: CarritoLinea) => obtenerPrecioLinea(linea) * obtenerCantidadLinea(linea)

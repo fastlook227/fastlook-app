@@ -98,8 +98,12 @@ import { construirPayloadProductoAdmin } from '@/utils/productosAdmin'
 import CatalogoProveedores from '@/components/catalogo-proveedores/CatalogoProveedores'
 import ResultadosProveedoresVenta from '@/components/catalogo-proveedores/ResultadosProveedoresVenta'
 import BotonEscanerFoto from '@/components/escaner/BotonEscanerFoto'
+import BandejaCarritosCaja from '@/components/caja/BandejaCarritosCaja'
+import PropuestasPrecio from '@/components/PropuestasPrecio'
+import { enviarCarritoCaja, firmaCarritoCaja, reconstruirCarritoCaja, serializarCarritoCaja, tomarCarritoCaja, type CarritoCajaPendiente, type InfoCatalogoActual } from '@/utils/carritosCaja'
+import { buscarCatalogoVenta } from '@/utils/catalogoVenta'
 import SugerenciasPrecio from '@/components/SugerenciasPrecio'
-import type { MotivoPrecio } from '@/types'
+import type { CarritoLinea, MotivoPrecio } from '@/types'
 
 // Interruptor de despliegue/rollback: desactivado, el carrito envía sólo el formato antiguo y la lectura de tickets externos sigue disponible.
 const VENTA_FLEXIBLE = process.env.NEXT_PUBLIC_VENTA_FLEXIBLE === '1'
@@ -826,13 +830,14 @@ const fetchMovimientosClientes = async () => {
   }
 
   // Desde el catálogo independiente o desde el buscador universal de Generar venta (sin costos ni ofertas).
-  const agregarCatalogoAlCarrito = (producto: Pick<ProductoCatalogoProveedor, 'id' | 'ambiguo' | 'inventario_producto_id' | 'codigo_original' | 'nombre' | 'proveedor_nombre' | 'imagen_url' | 'imagen_thumbnail_url'> & { precio_venta?: number | null; precio_venta_sugerido?: number | null }) => {
+  const agregarCatalogoAlCarrito = (producto: Pick<ProductoCatalogoProveedor, 'id' | 'ambiguo' | 'inventario_producto_id' | 'codigo_original' | 'nombre' | 'proveedor_nombre' | 'imagen_url' | 'imagen_thumbnail_url'> & { precio_venta?: number | null; precio_venta_sugerido?: number | null }, cantidad = 1) => {
     if (!VENTA_FLEXIBLE || producto.ambiguo) return
+    const unidades = Math.min(999, Math.max(1, Math.trunc(cantidad) || 1))
     // Vinculado: se vende como producto FAST LOOK para descontar su inventario real.
     if (producto.inventario_producto_id) {
       const local = productos.find((p) => p.id === producto.inventario_producto_id)
       if (!local) { setNotificacionOperacion({ tipo: 'error', mensaje: 'El producto vinculado no está disponible en el inventario cargado.' }); return }
-      agregarAlCarrito(local)
+      for (let i = 0; i < unidades && agregarAlCarrito(local, i === 0).ok; i++);  // misma regla de stock que el botón normal
       setTab('venta')
       return
     }
@@ -840,9 +845,9 @@ const fetchMovimientosClientes = async () => {
     if (precio == null) return
     const ventaId = estadoVentasRef.current.activaId
     abandonarIntentoVenta(ventaId)
-    const linea = crearLineaCatalogo({ idLocal: `catalogo:${producto.id}`, catalogoProductoId: producto.id, codigo: producto.codigo_original, nombre: producto.nombre, proveedor: producto.proveedor_nombre, imagenUrl: producto.imagen_url, imagenThumbnailUrl: producto.imagen_thumbnail_url, precioLista: Number(precio), precioUnitarioCobrado: Number(precio) })
+    const linea = crearLineaCatalogo({ idLocal: `catalogo:${producto.id}`, catalogoProductoId: producto.id, codigo: producto.codigo_original, nombre: producto.nombre, proveedor: producto.proveedor_nombre, imagenUrl: producto.imagen_url, imagenThumbnailUrl: producto.imagen_thumbnail_url, precioLista: Number(precio), precioUnitarioCobrado: Number(precio), cantidad: unidades })
     establecerEstadoVentas(agregarLineaAVenta(estadoVentasRef.current, ventaId, linea))
-    setNotificacionOperacion({ tipo: 'ok', mensaje: `${producto.nombre} agregado como artículo externo.` })
+    setNotificacionOperacion({ tipo: 'ok', mensaje: `${unidades > 1 ? `${unidades} × ` : ''}${producto.nombre} agregado como artículo externo.` })
     setTab('venta')
   }
 
@@ -993,6 +998,59 @@ const fetchMovimientosClientes = async () => {
     establecerVentasReconciliadas(cerrarVentaPendiente(estadoVentasRef.current, ventaCerrarId, crypto.randomUUID()))
     setVentaCerrarId(null)
     setCarritoAbierto(false)
+  }
+
+  // «Enviar a caja principal» (teléfono): el carrito queda pendiente en Supabase; no se cobra ni toca inventario. La clave
+  // de envío se guarda en la venta pendiente (sobrevive a recargas): reintentar el MISMO carrito no lo duplica.
+  const enviandoCajaRef = useRef(false)
+  const enviarACajaPrincipal = async () => {
+    const venta = obtenerVentaActiva(estadoVentasRef.current)
+    if (enviandoCajaRef.current || carritoActivoProcesando() || !venta.carrito.length) return
+    const lineas = serializarCarritoCaja(venta.carrito), firma = firmaCarritoCaja(venta.nombre, lineas)
+    const clave = venta.envioCaja?.firma === firma ? venta.envioCaja.clave : crypto.randomUUID()
+    establecerEstadoVentas(actualizarVenta(estadoVentasRef.current, venta.id, (v) => ({ ...v, envioCaja: { clave, firma } })))
+    enviandoCajaRef.current = true
+    try {
+      await enviarCarritoCaja(supabase, clave, venta.nombre, lineas)
+      intentosVentaRef.current.delete(venta.id)
+      establecerVentasReconciliadas(cerrarVentaPendiente(estadoVentasRef.current, venta.id, crypto.randomUUID()))
+      setCarritoAbierto(false)
+      setNotificacionOperacion({ tipo: 'ok', mensaje: `Carrito enviado a caja principal (${lineas.length} línea(s)). Sigue su estado en «Carritos recibidos».` })
+    } catch (error) {
+      setNotificacionOperacion({ tipo: 'error', mensaje: `${error instanceof Error ? error.message : 'No se pudo enviar.'} El carrito sigue en este teléfono; puedes reintentar sin duplicarlo.` })
+    } finally { enviandoCajaRef.current = false }
+  }
+
+  // Caja principal: revalida con datos vigentes ANTES de aceptar (si algo falla, el carrito sigue pendiente) y lo abre en una
+  // venta NUEVA; la venta que ya estaba abierta no se toca. Cobrar usa el flujo normal (idempotencia, venta flexible, POS).
+  const aceptarCarritoCaja = async (c: CarritoCajaPendiente) => {
+    const catalogo = new Map<string, InfoCatalogoActual>()
+    const externos = c.lineas.filter((l) => l.tipo === 'catalogo')
+    for (let i = 0; i < externos.length; i += 20) {
+      const lote = externos.slice(i, i + 20)
+      const { productos: encontrados } = await buscarCatalogoVenta(supabase, { codigos: lote.map((l) => l.codigo), limite: 50 })
+      for (const p of encontrados) if (lote.some((l) => l.catalogo_producto_id === p.id) && p.coincidencia === 'EXACTA') catalogo.set(p.id, { id: p.id, precio_venta: p.precio_venta, ambiguo: p.ambiguo, inventario_producto_id: p.inventario_producto_id, imagen_url: p.imagen_url, imagen_thumbnail_url: p.imagen_thumbnail_url })
+    }
+    const { carrito: lineas, avisos } = reconstruirCarritoCaja(c.lineas, productosActivos, catalogo, () => crypto.randomUUID())
+    if (!lineas.length) throw new Error(`Ningún artículo de este carrito sigue disponible. ${avisos.join(' ')}`)
+    const tomado = await tomarCarritoCaja(supabase, c.id)
+    const ventaId = crypto.randomUUID()
+    const conVenta = agregarVentaPendiente(estadoVentasRef.current, ventaId)
+    establecerVentasReconciliadas(actualizarVenta(conVenta, ventaId, (v) => ({ ...v, nombre: `${tomado.nombre} · ${tomado.enviado_por_nombre}`.slice(0, 40), carrito: lineas, updatedAt: Date.now() })))
+    setTab('venta'); setCarritoAbierto(true)
+    setNotificacionOperacion({ tipo: avisos.length ? 'error' : 'ok', mensaje: avisos.length ? `Carrito de ${tomado.enviado_por_nombre} abierto en una venta nueva. Revisa: ${avisos.join(' ')}` : `Carrito de ${tomado.enviado_por_nombre} abierto en una venta nueva. Revisa y cobra.` })
+  }
+
+  // «Proponer como precio oficial»: registra una propuesta PENDIENTE; el precio permanente sólo cambia si un Admin la aprueba.
+  const proponerPrecioOficial = async (item: CarritoLinea) => {
+    if (esLineaPersonalizada(item)) return
+    const precio = obtenerPrecioLinea(item), nombre = obtenerNombreLinea(item)
+    const motivo = prompt(`Proponer $${precio.toFixed(2)} como precio oficial de ${nombre}. Motivo (lo revisará un administrador):`)?.trim()
+    if (!motivo) return
+    const { data, error } = await supabase.rpc('proponer_precio_oficial', { p_tipo: esLineaInventario(item) ? 'inventario' : 'externo', p_articulo_id: esLineaInventario(item) ? item.producto.id : item.catalogoProductoId, p_precio: precio, p_motivo: motivo.slice(0, 250) })
+    setNotificacionOperacion(error
+      ? { tipo: 'error', mensaje: error.code === 'PGRST202' ? 'Las propuestas de precio aún no están instaladas.' : (error.message.match(/^[A-Z_]+: (.+)$/)?.[1] ?? 'No se pudo registrar la propuesta.') }
+      : { tipo: 'ok', mensaje: (data as { duplicada?: boolean })?.duplicada ? 'Esa propuesta ya estaba pendiente de revisión.' : 'Propuesta enviada al administrador. El precio oficial no cambia hasta su aprobación.' })
   }
 
   useEffect(() => {
@@ -1818,6 +1876,7 @@ const abrirWhatsAppCliente = (cliente: Cliente) => {
     <h2>Generar venta</h2>
 
     <VentasPendientesTabs ventas={estadoVentas.ventas} activaId={estadoVentas.activaId} procesandoId={ventaProcesandoIdRef.current} onSeleccionar={seleccionarVentaPendiente} onNueva={nuevaVentaPendiente} onCerrar={solicitarCerrarVentaPendiente} />
+    <div className="fl-cashbox-bar"><BandejaCarritosCaja usuarioId={perfilUsuario.id} bloqueado={procesandoVenta} onAceptar={aceptarCarritoCaja} onAviso={setNotificacionOperacion} /></div>
 
     {modoVenta === 'rapida' ? <VentaRapida
       productos={productosActivos}
@@ -1880,9 +1939,9 @@ const abrirWhatsAppCliente = (cliente: Cliente) => {
           <header className="fl-cart-header"><div><span>FAST LOOK</span><h2 id="titulo-carrito">Venta actual</h2><small>{resumirCarritoMixto(carrito).unidades} artículos</small></div><button type="button" onClick={cerrarCarrito} aria-label="Cerrar carrito"><X /></button></header>
           <div className="fl-cart-lines">
             {carrito.length === 0 && <div className="fl-cart-empty"><ShoppingCart /><strong>Tu ticket está vacío</strong><span>Agrega productos para comenzar la venta.</span></div>}
-            {carrito.map((item) => { const id = claveLinea(item); const nombre = obtenerNombreLinea(item); const precio = obtenerPrecioLinea(item); const inventario = esLineaInventario(item); return <article key={id} className={`fl-cart-line${esLineaCatalogo(item) ? ' is-supplier' : ''}`}><div className="fl-cart-line-image">{inventario && item.producto.imagen_url ? <ImagenProducto src={item.producto.imagen_url} miniatura={item.producto.imagen_thumbnail_url} usarPrincipal={item.producto.usar_imagen_principal} alt="" /> : esLineaCatalogo(item) && item.imagenUrl ? <ImagenProducto src={item.imagenUrl} miniatura={item.imagenThumbnailUrl} alt="" /> : <ShoppingCart aria-hidden="true" />}</div><div className="fl-cart-line-copy"><strong title={nombre}>{nombre}</strong>{esLineaPersonalizada(item) || !VENTA_FLEXIBLE ? <span>${precio.toFixed(2)} c/u</span> : <label className="fl-cart-price">Precio unitario<input type="number" inputMode="decimal" min="0" step="0.01" disabled={procesandoCarritoActivo} value={precio} onChange={(e) => cambiarPrecioEnCarrito(id, Number(e.target.value))} /></label>}{!esLineaPersonalizada(item) && precioModificadoLinea(item) && <label className="fl-cart-price">Motivo del precio<select disabled={procesandoCarritoActivo} value={item.motivoPrecio || ''} onChange={(e) => cambiarMotivoEnCarrito(id, (e.target.value || undefined) as MotivoPrecio | undefined)} aria-invalid={!item.motivoPrecio}><option value="">Selecciona…</option>{MOTIVOS_PRECIO.map((m) => <option key={m.valor} value={m.valor}>{m.etiqueta}</option>)}</select></label>}{esLineaCatalogo(item) && <small>Proveedor · Sin movimiento de inventario</small>}{inventario && Number(item.producto.stock) <= 0 && <small>Se venderá con existencia negativa</small>}<div className="fl-cart-quantity"><button type="button" disabled={procesandoCarritoActivo} onClick={() => disminuirCantidad(id)} aria-label={`Restar ${nombre}`}><Minus /></button><input type="number" min="1" disabled={procesandoCarritoActivo} value={item.cantidad} onChange={(e) => cambiarCantidad(id, Number(e.target.value))} aria-label={`Cantidad de ${nombre}`} /><button type="button" disabled={procesandoCarritoActivo} onClick={() => aumentarCantidad(id)} aria-label={`Sumar ${nombre}`}><Plus /></button></div></div><div className="fl-cart-line-end"><strong>${(precio * item.cantidad).toFixed(2)}</strong><button type="button" className="fl-cart-remove" disabled={procesandoCarritoActivo} onClick={() => eliminarDelCarrito(id)} aria-label={`Eliminar ${nombre}`}><Trash2 /></button></div></article> })}
+            {carrito.map((item) => { const id = claveLinea(item); const nombre = obtenerNombreLinea(item); const precio = obtenerPrecioLinea(item); const inventario = esLineaInventario(item); return <article key={id} className={`fl-cart-line${esLineaCatalogo(item) ? ' is-supplier' : ''}`}><div className="fl-cart-line-image">{inventario && item.producto.imagen_url ? <ImagenProducto src={item.producto.imagen_url} miniatura={item.producto.imagen_thumbnail_url} usarPrincipal={item.producto.usar_imagen_principal} alt="" /> : esLineaCatalogo(item) && item.imagenUrl ? <ImagenProducto src={item.imagenUrl} miniatura={item.imagenThumbnailUrl} alt="" /> : <ShoppingCart aria-hidden="true" />}</div><div className="fl-cart-line-copy"><strong title={nombre}>{nombre}</strong>{esLineaPersonalizada(item) || !VENTA_FLEXIBLE ? <span>${precio.toFixed(2)} c/u</span> : <label className="fl-cart-price">Precio unitario<input type="number" inputMode="decimal" min="0" step="0.01" disabled={procesandoCarritoActivo} value={precio} onChange={(e) => cambiarPrecioEnCarrito(id, Number(e.target.value))} /></label>}{!esLineaPersonalizada(item) && precioModificadoLinea(item) && <label className="fl-cart-price">Motivo del precio<select disabled={procesandoCarritoActivo} value={item.motivoPrecio || ''} onChange={(e) => cambiarMotivoEnCarrito(id, (e.target.value || undefined) as MotivoPrecio | undefined)} aria-invalid={!item.motivoPrecio}><option value="">Selecciona…</option>{MOTIVOS_PRECIO.map((m) => <option key={m.valor} value={m.valor}>{m.etiqueta}</option>)}</select></label>}{!esLineaPersonalizada(item) && precioModificadoLinea(item) && <button type="button" className="fl-cart-propose" disabled={procesandoCarritoActivo} onClick={() => void proponerPrecioOficial(item)}>Proponer como precio oficial</button>}{esLineaCatalogo(item) && <small>Proveedor · Sin movimiento de inventario</small>}{inventario && Number(item.producto.stock) <= 0 && <small>Se venderá con existencia negativa</small>}<div className="fl-cart-quantity"><button type="button" disabled={procesandoCarritoActivo} onClick={() => disminuirCantidad(id)} aria-label={`Restar ${nombre}`}><Minus /></button><input type="number" min="1" disabled={procesandoCarritoActivo} value={item.cantidad} onChange={(e) => cambiarCantidad(id, Number(e.target.value))} aria-label={`Cantidad de ${nombre}`} /><button type="button" disabled={procesandoCarritoActivo} onClick={() => aumentarCantidad(id)} aria-label={`Sumar ${nombre}`}><Plus /></button></div></div><div className="fl-cart-line-end"><strong>${(precio * item.cantidad).toFixed(2)}</strong><button type="button" className="fl-cart-remove" disabled={procesandoCarritoActivo} onClick={() => eliminarDelCarrito(id)} aria-label={`Eliminar ${nombre}`}><Trash2 /></button></div></article> })}
           </div>
-          <footer className="fl-cart-summary"><fieldset disabled={procesandoCarritoActivo}><legend>Método de pago</legend><div className="fl-cart-payments">{([{ valor: 'Efectivo', icono: Banknote }, { valor: 'Transferencia', icono: Landmark }, { valor: 'Tarjeta', icono: CreditCard }] as const).map(({ valor, icono: Icono }) => <button type="button" key={valor} className={metodoPago === valor ? 'is-selected' : ''} aria-pressed={metodoPago === valor} onClick={() => { abandonarIntentoVenta(); setMetodoPago(valor) }}><Icono /><span>{valor}</span></button>)}</div></fieldset><div className="fl-cart-total"><span>Total</span><strong>${totalCarrito.toFixed(2)}</strong>{usuarioRol === 'Admin' && <small>Ganancia estimada: ${gananciaCarrito.toFixed(2)}</small>}</div><button type="button" className="fl-cart-charge" onClick={() => void solicitarFinalizarVenta()} disabled={procesandoCarritoActivo || carrito.length === 0}>{procesandoCarritoActivo ? 'Guardando venta…' : `Cobrar $${totalCarrito.toFixed(2)}`}</button><div className="fl-cart-secondary"><button type="button" onClick={enviarWhatsApp} disabled={procesandoCarritoActivo || carrito.length === 0}>Enviar por WhatsApp</button><button type="button" className="is-danger" onClick={cancelarTicket} disabled={procesandoCarritoActivo || carrito.length === 0}>Cancelar ticket</button></div></footer>
+          <footer className="fl-cart-summary"><fieldset disabled={procesandoCarritoActivo}><legend>Método de pago</legend><div className="fl-cart-payments">{([{ valor: 'Efectivo', icono: Banknote }, { valor: 'Transferencia', icono: Landmark }, { valor: 'Tarjeta', icono: CreditCard }] as const).map(({ valor, icono: Icono }) => <button type="button" key={valor} className={metodoPago === valor ? 'is-selected' : ''} aria-pressed={metodoPago === valor} onClick={() => { abandonarIntentoVenta(); setMetodoPago(valor) }}><Icono /><span>{valor}</span></button>)}</div></fieldset><div className="fl-cart-total"><span>Total</span><strong>${totalCarrito.toFixed(2)}</strong>{usuarioRol === 'Admin' && <small>Ganancia estimada: ${gananciaCarrito.toFixed(2)}</small>}</div><button type="button" className="fl-cart-charge" onClick={() => void solicitarFinalizarVenta()} disabled={procesandoCarritoActivo || carrito.length === 0}>{procesandoCarritoActivo ? 'Guardando venta…' : `Cobrar $${totalCarrito.toFixed(2)}`}</button><div className="fl-cart-secondary"><button type="button" className="fl-cart-send-cashbox" onClick={() => void enviarACajaPrincipal()} disabled={procesandoCarritoActivo || carrito.length === 0} title="Deja el carrito pendiente en la computadora principal para que allí se cobre e imprima">Enviar a caja principal</button><button type="button" onClick={enviarWhatsApp} disabled={procesandoCarritoActivo || carrito.length === 0}>Enviar por WhatsApp</button><button type="button" className="is-danger" onClick={cancelarTicket} disabled={procesandoCarritoActivo || carrito.length === 0}>Cancelar ticket</button></div></footer>
         </div>
       </div>
     )}
@@ -1893,6 +1952,7 @@ const abrirWhatsAppCliente = (cliente: Cliente) => {
         {tab === 'inventario' && (
           <>
             {VENTA_FLEXIBLE && usuarioRol === 'Admin' && <SugerenciasPrecio onAprobado={() => fetchProductos()} />}
+            {VENTA_FLEXIBLE && usuarioRol === 'Admin' && <PropuestasPrecio onAprobado={() => fetchProductos()} />}
             <div ref={formRef} className="fl-inventory-form-card" tabIndex={-1}>
               <div className="fl-inventory-form-header">
                 <button

@@ -230,3 +230,24 @@ node scripts/importar-catalogo-proveedor.mjs partes "$B\importacion-completa\REM
 - **Instalación (manual, en el SQL Editor):** `fastlook_buscador_universal.sql`, luego `consultas/verificacion_buscador_universal.sql`, con todas las filas en `ok`.
   - Sin esa migración, la sección de proveedores en Generar venta muestra «El buscador de proveedores aún no está instalado»; la venta de inventario sigue igual.
   - Reversión: `fastlook_buscador_universal_rollback.sql`.
+
+## Enviar a caja principal, propuestas de precio y reglas de precio
+
+- **Enviar a caja principal** (`fastlook_carritos_caja.sql`):
+  - El teléfono envía el carrito activo, que queda `PENDIENTE` en `carritos_caja`. No se registra venta ni se toca el inventario.
+  - La clave de envío se guarda en la venta pendiente: reintentar el mismo carrito no lo duplica.
+  - La caja ve «Carritos recibidos». La bandeja se consulta cada 20 s con la pestaña visible y avisa de los nuevos sin interrumpir.
+  - **Aceptar:** primero revalida precio y existencias, y después lo toma de forma atómica (`tomar_carrito_caja`; si dos cajas lo intentan, solo una lo consigue). Lo abre en una venta **nueva**, sin tocar la venta abierta, y se cobra e imprime con el flujo normal.
+  - Rechazar lo puede hacer la caja; cancelar, solo el remitente. Caduca a las 8 h.
+- **Proponer como precio oficial** (`fastlook_propuestas_precio.sql`):
+  - En el carrito, una línea con precio editado ofrece el botón. La propuesta queda `PENDIENTE` y el precio permanente no cambia.
+  - Solo Admin aprueba o rechaza (Inventario → «Propuestas de precio oficial»).
+  - Aprobar cambia `productos.precio` o `catalogo_productos.precio_venta_override` solo para ventas nuevas y deja historial.
+  - Si el precio oficial cambió desde la propuesta, la aprobación falla con `PRECIO_CAMBIO`: no se sobrescribe en silencio.
+- **Reglas de precio** (`utils/reglasPrecios.ts`):
+  - **Prioridad:** precio manual de la venta > precio oficial aprobado > regla > costo × 1.30.
+  - **Chicote no universal:** costo ≤ $40 → $45; costo > $40 → costo × 1.30.
+  - **Balata de disco especial:** máx($45, costo × 1.30). Las demás balatas de disco: máx($60, costo × 1.30).
+  - **Clasificación:** la categoría del proveedor (CEDIS) se acepta. Si solo lo dice el nombre (REMO), queda marcado para revisión. Las balatas especiales solo salen de una lista explícita de códigos.
+  - **Nada se aplica sin aprobación:** `node scripts/simular_reglas_precios.mjs <vistas-previas> <salida> [--inventario candidatos.json] [--especiales codigos.txt]` genera el CSV para revisar.
+  - **Inventario:** el JSON para `--inventario` sale de `consultas/exportar_candidatos_reglas_inventario.sql`. Contiene costos: guárdalo fuera del repositorio.
