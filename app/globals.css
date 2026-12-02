@@ -1644,3 +1644,33 @@ button.fl-costos-eye:focus-visible{outline:3px solid #f1c40f;outline-offset:2px}
   .fl-cashbox > ul > li { grid-template-columns: minmax(0, 1fr); }
   .fl-cashbox-actions { grid-template-columns: 1fr 1fr; }
 }
+
+/* Etiquetas térmicas (sólo en la computadora con impresora). */
+.fl-label-print-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; margin-top: 8px; padding: 6px 12px; color: #fff; background: var(--fl-black); border: 0; border-radius: 9px; font-weight: 800; cursor: pointer; }
+.fl-label-print-button:hover { background: var(--fl-red); }
+.fl-product-barcode-pdf-dialog footer .is-thermal { display: inline-flex; align-items: center; gap: 6px; color: #fff; background: var(--fl-black); border-color: var(--fl-black); }
+.fl-labels-backdrop { position: fixed; inset: 0; z-index: 1800; display: grid; place-items: center; padding: 18px; background: rgba(15, 23, 42, .72); }
+.fl-labels-dialog { width: min(600px, 100%); max-height: calc(100vh - 36px); overflow-y: auto; padding: 0 18px 16px; background: #fff; border-radius: 16px; box-shadow: var(--fl-shadow-md); outline: none; }
+.fl-labels-dialog > header { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; margin: 0 -18px 10px; padding: 14px 18px; color: #fff; background: #111; }
+.fl-labels-dialog > header span { color: var(--fl-red-light); font-size: .68rem; font-weight: 900; letter-spacing: .1em; }
+.fl-labels-dialog > header h2 { margin: 2px 0 0; font-size: 1.15rem; }
+.fl-labels-dialog > header button { display: grid; width: 40px; height: 40px; place-items: center; color: #fff; background: #2a2a2a; border: 0; border-radius: 10px; cursor: pointer; }
+.fl-labels-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.fl-labels-list > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px; border: 1px solid #e3e7ee; border-left: 5px solid var(--fl-black); border-radius: 10px; }
+.fl-labels-list > li.is-omitted { border-left-color: var(--fl-red); opacity: .8; }
+.fl-labels-list strong { display: block; overflow-wrap: anywhere; }
+.fl-labels-list small { display: flex; align-items: center; gap: 4px; color: #596477; overflow-wrap: anywhere; }
+.fl-labels-list small.is-warning { color: #8a5a00; }
+.fl-labels-copies { display: inline-grid; grid-template-columns: 40px 36px 40px; align-items: center; text-align: center; border: 1px solid #c9ced8; border-radius: 9px; overflow: hidden; }
+.fl-labels-copies button { height: 40px; background: #f4f4f4; border: 0; cursor: pointer; }
+.fl-labels-copies button:disabled { opacity: .4; cursor: not-allowed; }
+.fl-labels-option { display: flex; align-items: center; gap: 8px; margin: 12px 0; font-weight: 700; }
+.fl-labels-option input { width: 18px; height: 18px; accent-color: var(--fl-red); }
+.fl-labels-result { padding: 9px 11px; border-radius: 8px; font-size: .88rem; }
+.fl-labels-result.is-ok { color: #0f5132; background: #e8f6ee; }
+.fl-labels-result.is-error { color: #842029; background: var(--fl-red-soft); }
+.fl-labels-dialog > footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.fl-labels-dialog > footer small { flex: 1 1 100%; color: #596477; }
+.fl-labels-dialog > footer button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 8px 14px; background: #fff; border: 1px solid #c9ced8; border-radius: 9px; font-weight: 800; cursor: pointer; }
+.fl-labels-dialog > footer .is-primary { color: #fff; background: var(--fl-red); border-color: var(--fl-red); }
+.fl-labels-dialog > footer button:disabled { opacity: .5; cursor: not-allowed; }

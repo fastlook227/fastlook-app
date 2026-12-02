@@ -17,11 +17,14 @@ export function validarConfig(valor: unknown): BridgeConfig {
   if (!printer || typeof printer.name !== 'string' || !printer.name.trim()) throw new Error('CONFIG_PRINTER_INVALIDA')
   if (printer.widthMm !== 58 || !['windows-1252', 'ascii'].includes(String(printer.encoding)) || printer.profile !== 'escpos-generic') throw new Error('CONFIG_PRINTER_PROFILE_INVALIDO')
   if (!drawer || typeof drawer.enabled !== 'boolean' || ![0, 1].includes(Number(drawer.pin))) throw new Error('CONFIG_DRAWER_INVALIDA')
+  if (printer.barcodes !== undefined && printer.barcodes !== 'raster' && printer.barcodes !== 'nativo') throw new Error('CONFIG_PRINTER_BARCODES_INVALIDO')
   return {
     port: entero(config.port, 1024, 65535, 'port'),
     token: config.token,
     allowedOrigins: [...config.allowedOrigins] as string[],
-    printer: { name: printer.name.trim(), widthMm: 58, charactersPerLine: entero(printer.charactersPerLine, 24, 48, 'charactersPerLine'), encoding: printer.encoding as BridgeConfig['printer']['encoding'], profile: 'escpos-generic' },
+    printer: { name: printer.name.trim(), widthMm: 58, charactersPerLine: entero(printer.charactersPerLine, 24, 48, 'charactersPerLine'), encoding: printer.encoding as BridgeConfig['printer']['encoding'], profile: 'escpos-generic',
+      // Opcionales: un config.json anterior sigue siendo válido (384 puntos, código como imagen).
+      dotsPerLine: printer.dotsPerLine === undefined ? 384 : entero(printer.dotsPerLine, 256, 576, 'dotsPerLine'), barcodes: (printer.barcodes as 'raster' | 'nativo' | undefined) ?? 'raster' },
     drawer: { enabled: drawer.enabled, pin: Number(drawer.pin) as 0 | 1, pulseOnMs: entero(drawer.pulseOnMs, 20, 500, 'pulseOnMs'), pulseOffMs: entero(drawer.pulseOffMs, 20, 500, 'pulseOffMs') },
   }
 }

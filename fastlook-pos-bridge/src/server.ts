@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { cargarConfig } from './config.js'
 import { bytesCajon, bytesTicket58 } from './escpos.js'
+import { bytesEtiquetas, validarEtiquetas } from './etiquetas.js'
 import { validarTicket } from './validation.js'
 import { estadoImpresora, imprimirRaw } from './windowsPrinter.js'
 
@@ -34,18 +35,24 @@ const server = createServer(async (req, res) => {
     if (!tokenValido(req)) { log(401); return responder(res, 401, { ok: false, error: 'TOKEN_INVALIDO' }) }
     if (req.method === 'GET' && ruta === '/status') {
       const impresora = await estadoImpresora(config.printer.name); log(200)
-      return responder(res, 200, { bridgeDisponible: true, version: '1.0.0', impresoraDisponible: impresora.disponible, impresoraNombre: impresora.nombre, impresoraPuerto: impresora.puerto, cajonConfigurado: config.drawer.enabled, cajonDisponible: config.drawer.enabled && impresora.disponible })
+      return responder(res, 200, { bridgeDisponible: true, version: '1.1.0', etiquetas: true, codigosBarras: config.printer.barcodes, impresoraDisponible: impresora.disponible, impresoraNombre: impresora.nombre, impresoraPuerto: impresora.puerto, cajonConfigurado: config.drawer.enabled, cajonDisponible: config.drawer.enabled && impresora.disponible })
     }
     if (req.method === 'POST' && ruta === '/print') {
       const body = await leerJson(req) as { ticket?: unknown }; const ticket = validarTicket(body.ticket)
       await imprimirRaw(config.printer.name, bytesTicket58(ticket, config)); log(200); return responder(res, 200, { ok: true })
+    }
+    // Etiquetas: un solo trabajo RAW con todas las copias. No abre el cajón ni toca ventas: sólo imprime.
+    if (req.method === 'POST' && ruta === '/labels') {
+      const { etiquetas, modo } = validarEtiquetas(await leerJson(req))
+      await imprimirRaw(config.printer.name, bytesEtiquetas(etiquetas, config, modo ?? config.printer.barcodes)); log(200)
+      return responder(res, 200, { ok: true, etiquetas: etiquetas.reduce((s, e) => s + e.copias, 0), modo: modo ?? config.printer.barcodes })
     }
     if (req.method === 'POST' && ruta === '/drawer/open') {
       await leerJson(req); await imprimirRaw(config.printer.name, bytesCajon(config)); log(200); return responder(res, 200, { ok: true })
     }
     log(404); return responder(res, 404, { ok: false, error: 'RUTA_NO_ENCONTRADA' })
   } catch (error) {
-    const codigo = error instanceof Error ? error.message : 'ERROR_INTERNO'; const status = codigo === 'PAYLOAD_DEMASIADO_GRANDE' ? 413 : codigo.includes('INVALID') || codigo.startsWith('TICKET_') ? 400 : 503
+    const codigo = error instanceof Error ? error.message : 'ERROR_INTERNO'; const status = codigo === 'PAYLOAD_DEMASIADO_GRANDE' ? 413 : codigo.includes('INVALID') || codigo.startsWith('TICKET_') || codigo.startsWith('ETIQUETA') || codigo.startsWith('CODIGO_') ? 400 : 503
     log(status); return responder(res, status, { ok: false, error: codigo })
   }
 })

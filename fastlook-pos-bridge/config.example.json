@@ -10,7 +10,9 @@
     "widthMm": 58,
     "charactersPerLine": 32,
     "encoding": "windows-1252",
-    "profile": "escpos-generic"
+    "profile": "escpos-generic",
+    "dotsPerLine": 384,
+    "barcodes": "raster"
   },
   "drawer": {
     "enabled": false,

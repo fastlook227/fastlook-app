@@ -18,9 +18,10 @@ const mensajeSeguro = (mensaje?: string) => {
   return codigo ? mensajesError[codigo] : 'No fue posible asignar los códigos de barras. Inténtalo nuevamente.'
 }
 
-export default function HerramientasCodigosBarras({ productos, onActualizar }: {
+export default function HerramientasCodigosBarras({ productos, onActualizar, onImprimirTermica }: {
   productos: Producto[]
   onActualizar: () => Promise<void>
+  onImprimirTermica?: (productos: Producto[]) => void
 }) {
   const [selectorAbierto, setSelectorAbierto] = useState(false)
   const [dialogoAbierto, setDialogoAbierto] = useState(false)
@@ -80,6 +81,6 @@ export default function HerramientasCodigosBarras({ productos, onActualizar }: {
       <footer>{respuesta ? <button type="button" className="is-primary" onClick={() => setDialogoAbierto(false)}>Cerrar</button> : <><button type="button" className="is-cancel" onClick={() => setDialogoAbierto(false)} disabled={asignando}>Cancelar</button><button type="button" className="is-primary" onClick={() => void asignar()} disabled={asignando || pendientes === 0}>{asignando ? 'Asignando…' : 'Asignar códigos'}</button></>}</footer>
     </section></div>}
 
-    {selectorAbierto && <SelectorPDFProductos productos={productos} onCerrar={() => setSelectorAbierto(false)} onAsignarFaltantes={abrirConfirmacion} />}
+    {selectorAbierto && <SelectorPDFProductos productos={productos} onCerrar={() => setSelectorAbierto(false)} onAsignarFaltantes={abrirConfirmacion} onImprimirTermica={onImprimirTermica && ((seleccion) => { setSelectorAbierto(false); onImprimirTermica(seleccion) })} />}
   </>
 }

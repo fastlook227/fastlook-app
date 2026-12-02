@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { AlertTriangle, Banknote, Barcode, CheckCircle, ChevronDown, ChevronUp, CreditCard, Edit3, Hash, Landmark, Minus, MoreVertical, PackagePlus, Plus, RefreshCw, ScanLine, ShoppingCart, SlidersHorizontal, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Banknote, Barcode, CheckCircle, ChevronDown, ChevronUp, CreditCard, Edit3, Hash, Landmark, Minus, MoreVertical, PackagePlus, Plus, Printer, RefreshCw, ScanLine, ShoppingCart, SlidersHorizontal, Trash2, X } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import type {
   Cliente,
@@ -73,7 +73,8 @@ import CheckIn from '@/components/checkin/CheckInNomina'
 import PreparacionCajasTianguis from '@/components/tianguis/PreparacionCajasTianguis'
 import EntregasProximas from '@/components/entregas/EntregasProximas'
 import ScannerCodigoBarras, { type FeedbackScanner } from '@/components/codigos-barras/ScannerCodigoBarras'
-import { crearMapaCodigosBarras, normalizarCodigoBarras } from '@/utils/codigoBarras'
+import { crearMapaClaves, crearMapaCodigosBarras, normalizarCodigoBarras } from '@/utils/codigoBarras'
+import DialogoEtiquetasTermicas from '@/components/codigos-barras/DialogoEtiquetasTermicas'
 import {
   comprobarCodigoProducto,
   generarCodigoProductoDisponible,
@@ -131,6 +132,7 @@ export default function Home() {
   const [ventaCerrarId, setVentaCerrarId] = useState<string | null>(null)
   const [modoVenta, setModoVenta] = useState<'normal' | 'rapida'>('rapida')
   const [procesandoVenta, setProcesandoVenta] = useState(false)
+  const [etiquetasProductos, setEtiquetasProductos] = useState<Producto[] | null>(null)
   const procesandoVentaRef = useRef(false)
   const intentosVentaRef = useRef(new Map<string, { idempotencyKey: string; metodoPago: string; efectivoRecibido: number | null; rpc: 'procesar_venta' | 'procesar_venta_mixta' | 'procesar_venta_pos' | 'procesar_venta_mixta_pos' } & ReturnType<typeof construirPayloadVenta>>())
   const ventaProcesandoIdRef = useRef<string | null>(null)
@@ -665,6 +667,8 @@ const fetchMovimientosClientes = async () => {
   const establecerVentasReconciliadas = (siguiente: EstadoVentasPendientes) =>
     establecerEstadoVentas(reconciliarVentasPendientes(siguiente, productosActivos).estado)
   const productosPorCodigoBarras = useMemo(() => crearMapaCodigosBarras(productosActivos), [productosActivos])
+  // Respaldo del escáner: una etiqueta sin código de barras lleva la clave del producto en Code 128.
+  const productosPorClave = useMemo(() => crearMapaClaves(productosActivos), [productosActivos])
   const productosFiltrados = useMemo(
     () => filtrarProductosPorBusqueda(productosActivos, busqueda),
     [productosActivos, busqueda]
@@ -734,7 +738,8 @@ const fetchMovimientosClientes = async () => {
   const manejarCodigoDetectado = (codigo: string, contexto: 'venta' | 'inventario' | 'precios'): FeedbackScanner => {
     const normalizado = normalizarCodigoBarras(codigo)
     if (!normalizado) return { tipo: 'error', titulo: 'Código no válido' }
-    const producto = productosPorCodigoBarras.get(normalizado)
+    // El código de barras manda; si no hay, la clave exacta del producto (etiquetas térmicas impresas con la clave).
+    const producto = productosPorCodigoBarras.get(normalizado) ?? productosPorClave.get(normalizarCodigoProducto(normalizado))
     if (!producto || producto.archivado === true) {
       if (contexto === 'venta') mostrarFeedbackEscaneo({ tipo: 'error', mensaje: 'Código de barras no registrado', codigo: normalizado })
       return { tipo: 'error', titulo: 'Código no registrado', detalle: normalizado }
@@ -2044,6 +2049,7 @@ const abrirWhatsAppCliente = (cliente: Cliente) => {
             {usuarioRol === 'Admin' && <HerramientasCodigosBarras
               productos={productosActivos}
               onActualizar={() => fetchProductos(true)}
+              onImprimirTermica={esDesktopPOS ? setEtiquetasProductos : undefined}
             />}
 
                         <h3>Productos registrados</h3>
@@ -2064,8 +2070,9 @@ const abrirWhatsAppCliente = (cliente: Cliente) => {
             />
 
             <div className="fl-product-grid">{listaInventario.visibles.map((p) => (
-            <TarjetaProducto key={p.id} producto={p} mostrarCodigo>
+            <TarjetaProducto key={p.id} producto={p} mostrarCodigo onImprimirEtiqueta={esDesktopPOS ? (producto) => setEtiquetasProductos([producto]) : undefined}>
                 <div className="fl-inventory-card-data">{usuarioRol === 'Admin' && <span><b>Costo:</b> ${p.costo || 0}</span>}<span><b>Stock mínimo:</b> {p.stock_minimo || 5}</span></div>
+                {esDesktopPOS && <button type="button" className="fl-label-print-button" onClick={() => setEtiquetasProductos([p])}><Printer size={16} aria-hidden="true" />Imprimir etiqueta</button>}
                 {usuarioRol === 'Admin' && <details className="fl-inventory-actions">
                   <summary aria-label={`Acciones para ${p.nombre}`}><MoreVertical size={20} />Acciones</summary>
                   <div>
@@ -2211,6 +2218,7 @@ const abrirWhatsAppCliente = (cliente: Cliente) => {
         {tab === 'faltantes' && <Faltantes />}
         {tab === 'pos-config' && usuarioRol === 'Admin' && esDesktopPOS && <ConfiguracionPOS />}
       </main>
+      {esDesktopPOS && etiquetasProductos && <DialogoEtiquetasTermicas productos={etiquetasProductos} onCerrar={() => setEtiquetasProductos(null)} />}
       <ScannerCodigoBarras
         abierto={scannerContexto !== null}
         continuo={scannerContexto === 'venta' && scannerContinuo}

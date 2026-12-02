@@ -38,6 +38,19 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:17891/status' -Headers $headers
 
 Si la impresora no está instalada o está apagada, `/status` responde con `impresoraDisponible: false` sin cerrar el bridge.
 
+## Etiquetas de código de barras (versión 1.1)
+
+`POST /labels` con `{ "etiquetas": [{ "nombre", "clave", "codigo": { "simbologia": "CODE128" | "EAN13", "valor" }, "precio": número | null, "copias": 1–50 }], "modo"?: "raster" | "nativo" }`.
+
+- Imprime todas las etiquetas y copias en un solo trabajo RAW. Como máximo son 100 etiquetas, y lleva un corte al final.
+- **Nunca abre el cajón** ni registra ventas: solo imprime.
+- `printer.barcodes` (opcional, por defecto `"raster"`):
+  - `raster` dibuja el código como imagen monocromática (`GS v 0`) y funciona en casi cualquier ESC/POS.
+  - `nativo` usa `GS k`. Actívalo solo si tu impresora lo admite y la prueba física lo confirma.
+- `printer.dotsPerLine` (opcional, por defecto 384, que corresponde a 58 mm a 203 dpi).
+- Un `config.json` anterior sigue siendo válido.
+- Los errores de validación (`ETIQUETA_*`, `CODIGO_*`, `EAN13_INVALIDO`) responden 400.
+
 ## Seguridad
 
 - El servidor está enlazado únicamente a loopback; nunca usa `0.0.0.0`.
