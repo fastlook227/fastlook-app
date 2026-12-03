@@ -69,6 +69,7 @@ import ConfiguracionPOS from '@/components/pos/ConfiguracionPOS'
 import VentaVozGlobal from '@/components/VentaVozGlobal'
 import { etiquetarVentasVoz } from '@/utils/ventaVoz'
 import { crearTicketPOS, requiereCapturaEfectivo, rpcPOS, type TicketPOS } from '@/utils/pos'
+import { accionDeTecla, accionDeUrl, atajoPermitido, destinoCobro, type AccionAtajo } from '@/utils/atajosGlobales'
 import CheckIn from '@/components/checkin/CheckInNomina'
 import PreparacionCajasTianguis from '@/components/tianguis/PreparacionCajasTianguis'
 import EntregasProximas from '@/components/entregas/EntregasProximas'
@@ -1068,6 +1069,52 @@ const fetchMovimientosClientes = async () => {
     document.addEventListener('keydown', atajoNuevaVenta)
     return () => document.removeEventListener('keydown', atajoNuevaVenta)
   }, [])
+
+  // Atajos globales (atajos-windows/) y Ctrl+Alt+V/B/C/Enter en el navegador: sólo navegan y enfocan; nunca cobran.
+  const ejecutarAtajoRef = useRef<(accion: AccionAtajo) => void>(() => undefined)
+  useEffect(() => {
+    ejecutarAtajoRef.current = (accion) => {
+      if (!atajoPermitido({ procesando: procesandoVenta, capturandoEfectivo: Boolean(cobroEfectivoPOS), ticketEnPantalla: Boolean(ticketPOS), dictando: Boolean(document.querySelector('.fl-voice-overlay')) })) return
+      // Espera a que Generar venta/carrito estén montados (hasta 3 s) antes de enfocar.
+      const enfocar = (selector: string, intentos = 60) => {
+        const elemento = document.querySelector<HTMLElement>(selector)
+        if (elemento) { elemento.focus(); if (elemento instanceof HTMLInputElement) elemento.select() }
+        else if (intentos > 0) window.setTimeout(() => enfocar(selector, intentos - 1), 50)
+      }
+      setTab('venta')
+      if (accion === 'venta' || accion === 'buscar') { setCarritoAbierto(false); if (accion === 'buscar') enfocar('.fl-sale-pos .fl-product-search input'); return }
+      if (accion === 'cobro' && destinoCobro(carrito.length === 0, requiereCapturaEfectivo(esDesktopPOS, metodoPago)) === 'captura-efectivo') {
+        setCarritoAbierto(false); setCobroEfectivoPOS({ ventaId: estadoVentasRef.current.activaId, total: totalCarrito }); return
+      }
+      setCarritoAbierto(true)
+      if (accion === 'cobro' && carrito.length > 0) enfocar('.fl-cart-panel .fl-cart-charge:not(:disabled)')
+    }
+  })
+  const sesionLista = Boolean(perfilUsuario && usuarioRol)
+  useEffect(() => {
+    if (!sesionLista) return
+    let enterRetenido = false
+    const soltar = (evento: KeyboardEvent) => { if (evento.key === 'Enter') enterRetenido = false }
+    const alPresionar = (evento: KeyboardEvent) => {
+      // Si sueltan Ctrl/Alt antes que Enter, la repetición de Enter tampoco debe pulsar «Cobrar».
+      if (enterRetenido && evento.key === 'Enter') { evento.preventDefault(); evento.stopImmediatePropagation(); return }
+      const accion = accionDeTecla(evento)
+      if (!accion) return
+      if (evento.key === 'Enter') enterRetenido = true
+      // Siempre se consume la tecla: Ctrl+Alt+Enter nunca debe llegar al Enter del carrito ni de la captura de efectivo.
+      evento.preventDefault(); evento.stopImmediatePropagation()
+      if (!evento.repeat) ejecutarAtajoRef.current(accion)
+    }
+    window.addEventListener('keydown', alPresionar, true); window.addEventListener('keyup', soltar, true)
+    // Arranque en frío desde el script (FAST LOOK cerrado): ?atajo=<acción>, una sola vez y se limpia de la dirección.
+    const inicial = accionDeUrl(window.location.search)
+    if (inicial) {
+      const url = new URL(window.location.href); url.searchParams.delete('atajo')
+      window.history.replaceState(window.history.state, '', url)
+      ejecutarAtajoRef.current(inicial)
+    }
+    return () => { window.removeEventListener('keydown', alPresionar, true); window.removeEventListener('keyup', soltar, true) }
+  }, [sesionLista])
 
   const cargarTicketHistorico = async (ticketId: string) => {
     const [normales, personalizadas, externas, cabecera, ventaVoz, devolucionesTicket] = await Promise.all([
