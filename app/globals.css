@@ -1674,3 +1674,12 @@ button.fl-costos-eye:focus-visible{outline:3px solid #f1c40f;outline-offset:2px}
 .fl-labels-dialog > footer button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 8px 14px; background: #fff; border: 1px solid #c9ced8; border-radius: 9px; font-weight: 800; cursor: pointer; }
 .fl-labels-dialog > footer .is-primary { color: #fff; background: var(--fl-red); border-color: var(--fl-red); }
 .fl-labels-dialog > footer button:disabled { opacity: .5; cursor: not-allowed; }
+
+/* Cascos · filtro de existencia y conteo de resultados del buscador unificado */
+.fl-helmets-stock-filter { display: flex; flex-wrap: wrap; grid-column: 1 / -1; gap: 8px; }
+.fl-helmets-stock-filter button { display: inline-flex; min-height: 44px; align-items: center; gap: 8px; padding: 8px 14px; color: var(--fl-black); background: white; border: 1px solid var(--fl-gray-300); border-radius: 999px; cursor: pointer; font-weight: 800; }
+.fl-helmets-stock-filter button span { min-width: 24px; padding: 2px 7px; color: var(--fl-gray-700); background: var(--fl-gray-200); border-radius: 999px; font-size: 12px; text-align: center; }
+.fl-helmets-stock-filter button.is-active { color: white; background: var(--fl-red); border-color: var(--fl-red); }
+.fl-helmets-stock-filter button.is-active span { color: var(--fl-red); background: white; }
+.fl-helmets-results { margin: -12px 0 16px; color: var(--fl-gray-700); font-size: 13px; font-weight: 800; }
+@media (max-width: 560px) { .fl-helmets-stock-filter button { flex: 1 1 0; justify-content: center; padding: 8px 6px; } }

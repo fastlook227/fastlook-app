@@ -1,16 +1,15 @@
 'use client'
 
-import { AlertCircle, FileDown, PackageX, Plus, RotateCw, Shield, Sparkles, X } from 'lucide-react'
+import { AlertCircle, FileDown, Plus, RotateCw, Shield, Sparkles, X } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import type { Producto, RolUsuario } from '@/types'
 import type { CascoCatalogo, DatosFormularioCasco, OpcionesPDFCascos } from '@/types/cascos'
-import { agruparCascosPorPrecio, esProductoCasco, normalizarTextoCasco, obtenerCascosDisponibles } from '@/utils/cascos'
+import { agruparCascosPorPrecio, cascoAgotado, cascosVisibles, esProductoCasco, filtrarCascos, obtenerCascosDisponibles, type ExistenciaCasco } from '@/utils/cascos'
 import { generarPDFCascos } from '@/utils/pdfCascos'
 import { generarCodigoProductoDisponible } from '@/utils/codigosProducto'
 import { crearVariantesImagenProducto } from '@/utils/imagenes'
 import { supabase } from '@/lib/supabase'
 import LoadingOverlay from '@/components/LoadingOverlay'
-import CascosAgotados from '@/components/cascos/CascosAgotados'
 import EliminarCascoDialog from '@/components/cascos/EliminarCascoDialog'
 import FiltrosCascos from '@/components/cascos/FiltrosCascos'
 import FormularioCasco from '@/components/cascos/FormularioCasco'
@@ -50,7 +49,7 @@ export default function CatalogoCascos({ productos, rol, error, onReintentar, on
   const [selectorPDFAbierto, setSelectorPDFAbierto] = useState(false)
   const [generandoPDF, setGenerandoPDF] = useState(false)
   const [progresoPDF, setProgresoPDF] = useState({ procesado: 0, total: 0 })
-  const [mostrarAgotados, setMostrarAgotados] = useState(false)
+  const [existencia, setExistencia] = useState<ExistenciaCasco>('todos')
   const [formularioCasco, setFormularioCasco] = useState<CascoCatalogo | null | 'nuevo'>(null)
   const [codigoInicial, setCodigoInicial] = useState('')
   const [cascoReponer, setCascoReponer] = useState<CascoCatalogo | null>(null)
@@ -66,25 +65,24 @@ export default function CatalogoCascos({ productos, rol, error, onReintentar, on
     () => productos.filter((producto) => esProductoCasco(producto) && producto.archivado !== true).sort((a, b) => Number(a.precio || 0) - Number(b.precio || 0)),
     [productos]
   )
-  const agotados = useMemo(() => productos.filter((producto) => esProductoCasco(producto) && Number(producto.stock || 0) === 0 && producto.archivado !== true).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es-MX')), [productos])
-  const tallas = useMemo(() => [...new Set(disponibles.map((casco) => casco.talla?.trim()).filter((valor): valor is string => Boolean(valor)))].sort(), [disponibles])
-  const certificaciones = useMemo(() => [...new Set(disponibles.map((casco) => casco.certificacion?.trim()).filter((valor): valor is string => Boolean(valor)))].sort(), [disponibles])
-  const filtrados = useMemo(() => {
-    const texto = normalizarTextoCasco(busqueda)
-    const textoCompacto = texto.replace(/[^A-Z0-9]/g, '')
-    return disponibles.filter((casco) => {
-      const contenido = normalizarTextoCasco(`${casco.nombre} ${casco.codigo} ${casco.talla || ''} ${casco.certificacion || ''}`)
-      const coincideTexto = !texto || contenido.includes(texto) || contenido.replace(/[^A-Z0-9]/g, '').includes(textoCompacto)
-      const coincideTalla = !talla || normalizarTextoCasco(casco.talla) === normalizarTextoCasco(talla)
-      const coincideCertificacion = !certificacion || normalizarTextoCasco(casco.certificacion) === normalizarTextoCasco(certificacion)
-      return coincideTexto && coincideTalla && coincideCertificacion
-    })
-  }, [disponibles, busqueda, talla, certificacion])
+  // Un solo buscador sobre todos los cascos visibles para el rol: los agotados sólo para Admin, archivados nunca.
+  const verAgotados = rol === 'Admin'
+  const visibles = useMemo(() => cascosVisibles(productos, verAgotados), [productos, verAgotados])
+  const conteos = useMemo(() => {
+    const agotados = visibles.filter(cascoAgotado).length
+    return { todos: visibles.length, disponibles: visibles.length - agotados, agotados }
+  }, [visibles])
+  const tallas = useMemo(() => [...new Set(visibles.map((casco) => casco.talla?.trim()).filter((valor): valor is string => Boolean(valor)))].sort(), [visibles])
+  const certificaciones = useMemo(() => [...new Set(visibles.map((casco) => casco.certificacion?.trim()).filter((valor): valor is string => Boolean(valor)))].sort(), [visibles])
+  const filtrados = useMemo(
+    () => filtrarCascos(visibles, { busqueda, talla, certificacion, existencia: verAgotados ? existencia : 'disponibles' }),
+    [visibles, busqueda, talla, certificacion, existencia, verAgotados]
+  )
   const listaCascos = useListaProgresiva(filtrados)
   const grupos = useMemo(() => agruparCascosPorPrecio(listaCascos.visibles), [listaCascos.visibles])
   const piezas = disponibles.reduce((total, casco) => total + Number(casco.stock || 0), 0)
   const precios = disponibles.map((casco) => Number(casco.precio || 0))
-  const limpiar = () => { setBusqueda(''); setTalla(''); setCertificacion('') }
+  const limpiar = () => { setBusqueda(''); setTalla(''); setCertificacion(''); setExistencia('todos') }
 
   const reintentar = async () => {
     setReintentando(true)
@@ -229,7 +227,7 @@ export default function CatalogoCascos({ productos, rol, error, onReintentar, on
     <section className="fl-helmets-catalog">
       <header className="fl-helmets-header">
         <div><span><Shield size={20} aria-hidden="true" />FAST LOOK</span><h1>Catálogo de cascos</h1><p>Modelos disponibles actualmente</p></div>
-        {rol === 'Admin' && <div className="fl-helmets-admin-actions"><button type="button" onClick={() => void abrirNuevo()}><Plus size={18} />Añadir casco</button><button type="button" className={mostrarAgotados ? 'is-active' : ''} onClick={() => setMostrarAgotados(!mostrarAgotados)}><PackageX size={18} />Ver agotados ({agotados.length})</button><button type="button" onClick={() => setSelectorPDFAbierto(true)}><FileDown size={18} />Generar PDF para cajas</button></div>}
+        {rol === 'Admin' && <div className="fl-helmets-admin-actions"><button type="button" onClick={() => void abrirNuevo()}><Plus size={18} />Añadir casco</button><button type="button" onClick={() => setSelectorPDFAbierto(true)}><FileDown size={18} />Generar PDF para cajas</button></div>}
       </header>
 
       <div className="fl-helmets-stats">
@@ -238,21 +236,22 @@ export default function CatalogoCascos({ productos, rol, error, onReintentar, on
         <article><strong>{precios.length ? `$${Math.min(...precios).toLocaleString('es-MX')} – $${Math.max(...precios).toLocaleString('es-MX')}` : '$0'}</strong><span>Rango de precios</span></article>
       </div>
 
-      <FiltrosCascos busqueda={busqueda} talla={talla} certificacion={certificacion} tallas={tallas} certificaciones={certificaciones} onBusqueda={setBusqueda} onTalla={setTalla} onCertificacion={setCertificacion} onLimpiar={limpiar} />
+      <FiltrosCascos busqueda={busqueda} talla={talla} certificacion={certificacion} tallas={tallas} certificaciones={certificaciones} onBusqueda={setBusqueda} onTalla={setTalla} onCertificacion={setCertificacion} onLimpiar={limpiar}
+        existencia={verAgotados ? { valor: existencia, conteos, onCambiar: setExistencia } : undefined} />
+      {visibles.length > 0 && <p className="fl-helmets-results" role="status">{filtrados.length} {filtrados.length === 1 ? 'casco encontrado' : 'cascos encontrados'}</p>}
 
-      {disponibles.length === 0 ? (
+      {visibles.length === 0 ? (
         <div className="fl-helmets-state"><Sparkles size={38} aria-hidden="true" /><h2>No hay cascos disponibles actualmente.</h2><p>{rol === 'Admin' ? 'Cuando existan cascos con stock aparecerán en este catálogo.' : 'No hay modelos disponibles para venta.'}</p></div>
       ) : filtrados.length === 0 ? (
         <div className="fl-helmets-state"><Shield size={38} aria-hidden="true" /><h2>No encontramos cascos con esos filtros.</h2><button type="button" onClick={limpiar}>Limpiar filtros</button></div>
       ) : (
         <div className="fl-helmet-groups">
-          {grupos.map((grupo) => <section key={grupo.id}><header><h2>{grupo.titulo}</h2><span>{grupo.cascos.length} {grupo.cascos.length === 1 ? 'modelo' : 'modelos'}</span></header><div className="fl-helmet-grid">{grupo.cascos.map((casco) => <TarjetaCasco key={casco.id} casco={casco} rol={rol} onVer={setCascoActivo} {...accionesTarjeta} />)}</div></section>)}
+          {grupos.map((grupo) => <section key={grupo.id}><header><h2>{grupo.titulo}</h2><span>{grupo.cascos.length} {grupo.cascos.length === 1 ? 'modelo' : 'modelos'}</span></header><div className="fl-helmet-grid">{grupo.cascos.map((casco) => <TarjetaCasco key={casco.id} casco={casco} rol={rol} agotado={cascoAgotado(casco)} onVer={setCascoActivo} {...accionesTarjeta} />)}</div></section>)}
           <CargarMasProductos visibles={listaCascos.visibles.length} total={listaCascos.total} onCargarMas={listaCascos.cargarMas} />
         </div>
       )}
 
       {cascoActivo && <VisorCasco casco={cascoActivo} onCerrar={() => setCascoActivo(null)} />}
-      {rol === 'Admin' && mostrarAgotados && <CascosAgotados cascos={agotados} rol={rol} onVer={setCascoActivo} onEditar={accionesTarjeta.onEditar} onReponer={setCascoReponer} onArchivar={setCascoArchivar} onEliminar={setCascoEliminar} />}
       {rol === 'Admin' && formularioCasco && <FormularioCasco casco={formularioCasco === 'nuevo' ? null : formularioCasco} codigoInicial={codigoInicial} ocupado={Boolean(operacion)} onGenerarCodigo={generarCodigo} onGuardar={guardarCasco} onCancelar={cancelarFormulario} />}
       {rol === 'Admin' && cascoReponer && <ReponerStockCascoDialog casco={cascoReponer} ocupado={Boolean(operacion)} onConfirmar={reponer} onCancelar={() => setCascoReponer(null)} />}
       {rol === 'Admin' && cascoEliminar && <EliminarCascoDialog casco={cascoEliminar} ocupado={Boolean(operacion)} onConfirmar={eliminar} onCancelar={() => setCascoEliminar(null)} />}

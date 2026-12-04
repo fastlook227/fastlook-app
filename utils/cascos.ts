@@ -18,6 +18,35 @@ export const obtenerCascosDisponibles = (productos: Producto[]): CascoCatalogo[]
     .filter((producto) => esProductoCasco(producto) && Number(producto.stock || 0) > 0 && producto.archivado !== true)
     .sort((a, b) => Number(a.precio || 0) - Number(b.precio || 0))
 
+export type ExistenciaCasco = 'todos' | 'disponibles' | 'agotados'
+export interface FiltroCascos { busqueda: string; talla: string; certificacion: string; existencia: ExistenciaCasco }
+
+// Agotado = sin piezas (0, o negativo por una venta sin existencia: también necesita reponerse).
+export const cascoAgotado = (casco: Pick<Producto, 'stock'>) => Number(casco.stock || 0) <= 0
+
+// Cascos que este rol puede ver en el catálogo: nunca archivados; los agotados sólo con permiso (Admin).
+export const cascosVisibles = (productos: Producto[], verAgotados: boolean): CascoCatalogo[] =>
+  productos.filter((p) => esProductoCasco(p) && p.archivado !== true && (verAgotados || !cascoAgotado(p)))
+
+const compacto = (texto: string) => texto.replace(/[^A-Z0-9]/g, '')
+// Cada palabra debe aparecer en nombre (modelo, color…), código, talla o certificación, en cualquier orden;
+// sin mayúsculas ni acentos. «cas01» encuentra «CAS-01».
+export const coincideBusquedaCasco = (casco: CascoCatalogo, busqueda: string) => {
+  const palabras = normalizarTextoCasco(busqueda).split(' ').filter(Boolean)
+  if (!palabras.length) return true
+  const contenido = normalizarTextoCasco(`${casco.nombre} ${casco.codigo} ${casco.talla || ''} ${casco.certificacion || ''}`)
+  const contenidoCompacto = compacto(contenido)
+  return palabras.every((palabra) => contenido.includes(palabra) || (compacto(palabra) !== '' && contenidoCompacto.includes(compacto(palabra))))
+}
+
+// Un solo filtrado para todo el catálogo; ordena por precio y, a igual precio, disponibles primero.
+export const filtrarCascos = (cascos: CascoCatalogo[], filtro: FiltroCascos) => cascos
+  .filter((casco) => (filtro.existencia === 'todos' || (filtro.existencia === 'agotados') === cascoAgotado(casco))
+    && (!filtro.talla || normalizarTextoCasco(casco.talla) === normalizarTextoCasco(filtro.talla))
+    && (!filtro.certificacion || normalizarTextoCasco(casco.certificacion) === normalizarTextoCasco(filtro.certificacion))
+    && coincideBusquedaCasco(casco, filtro.busqueda))
+  .sort((a, b) => Number(a.precio || 0) - Number(b.precio || 0) || Number(cascoAgotado(a)) - Number(cascoAgotado(b)) || a.nombre.localeCompare(b.nombre, 'es-MX'))
+
 const dineroSinCentavosInnecesarios = (valor: number) => valor.toLocaleString('es-MX', {
   minimumFractionDigits: Number.isInteger(valor) ? 0 : 2,
   maximumFractionDigits: 2,
