@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { zodTextFormat } from 'openai/helpers/zod'
-import { openai } from '@/lib/openai'
+import { obtenerOpenAI } from '@/lib/openai'
 import {
   EsquemaInterpretacionAsistente,
   EsquemaSolicitudAsistente,
@@ -587,7 +587,7 @@ export async function POST(request: Request) {
         nuevaUbicacion: contexto.accionPendiente.nuevaUbicacion,
       })
     } else {
-      const respuesta = await openai.responses.parse({
+      const respuesta = await obtenerOpenAI().responses.parse({
         model: 'gpt-4o-mini',
         instructions: PROMPT_ASISTENTE_INVENTARIO,
         input: mensaje,

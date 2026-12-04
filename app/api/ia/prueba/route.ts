@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
-import { openai } from '@/lib/openai'
+import { obtenerOpenAI } from '@/lib/openai'
+import { ErrorAutenticacion, exigirKikeadminNomina } from '@/lib/auth/servidor'
 
 const RespuestaPruebaSchema = z.object({
   ok: z.boolean(),
@@ -14,9 +15,11 @@ const responder = (
   return NextResponse.json(RespuestaPruebaSchema.parse(respuesta), { status })
 }
 
-export async function POST() {
+// Prueba de conexión con OpenAI: exclusiva de KIKEADMIN (sesión + Admin + KIKEADMIN_USER_ID) antes de gastar un token.
+export async function POST(request: Request) {
   try {
-    const respuesta = await openai.responses.create({
+    await exigirKikeadminNomina(request)
+    const respuesta = await obtenerOpenAI().responses.create({
       model: 'gpt-5.6-luna',
       input: 'Responde brevemente: conexión correcta.',
       reasoning: { effort: 'none' },
@@ -28,6 +31,7 @@ export async function POST() {
       mensaje: respuesta.output_text,
     })
   } catch (error) {
+    if (error instanceof ErrorAutenticacion) return responder({ ok: false, mensaje: error.message }, error.status)
     console.error('Error seguro de OpenAI:', {
       nombre: error instanceof Error ? error.name : 'Error desconocido',
       mensaje: error instanceof Error ? error.message : 'Sin mensaje',
