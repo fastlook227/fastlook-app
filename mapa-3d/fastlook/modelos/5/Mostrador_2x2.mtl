@@ -1,0 +1,7 @@
+newmtl Cristal
+Ka 0.15 0.23 0.24
+Kd 0.58 0.88 0.91
+Ks 0.95 0.98 1
+Ns 90
+illum 2
+d 0.22

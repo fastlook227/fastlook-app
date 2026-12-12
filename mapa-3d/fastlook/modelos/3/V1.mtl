@@ -1,0 +1,20 @@
+newmtl aluminio
+Kd .24 .29 .34
+Ka .24 .29 .34
+d 1
+
+newmtl panel
+Kd .84 .87 .89
+Ka .84 .87 .89
+d 1
+
+newmtl rojo
+Kd .85 .04 .02
+Ka .85 .04 .02
+d 1
+
+newmtl vidrio
+Kd .55 .85 .94
+Ka .55 .85 .94
+d 0.16
+

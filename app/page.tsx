@@ -72,6 +72,8 @@ import { crearTicketPOS, requiereCapturaEfectivo, rpcPOS, type TicketPOS } from 
 import { accionDeTecla, accionDeUrl, atajoPermitido, destinoCobro, type AccionAtajo } from '@/utils/atajosGlobales'
 import CheckIn from '@/components/checkin/CheckInNomina'
 import PreparacionCajasTianguis from '@/components/tianguis/PreparacionCajasTianguis'
+import LocalizacionFastLook from '@/components/ubicaciones/LocalizacionFastLook'
+import { ubicacionDeUrl } from '@/utils/ubicaciones'
 import EntregasProximas from '@/components/entregas/EntregasProximas'
 import ScannerCodigoBarras, { type FeedbackScanner } from '@/components/codigos-barras/ScannerCodigoBarras'
 import { crearMapaClaves, crearMapaCodigosBarras, normalizarCodigoBarras } from '@/utils/codigoBarras'
@@ -189,6 +191,9 @@ export default function Home() {
   const registrandoAbonoRef = useRef(false)
   const [fechaOperativa, setFechaOperativa] = useState(obtenerFechaActualFastLook)
   const [avisosEntregas, setAvisosEntregas] = useState(0)
+  const [avisosUbicaciones, setAvisosUbicaciones] = useState(0)
+  const [ubicacionQr, setUbicacionQr] = useState<{ id: string; n: number } | null>(null)
+  const [abrirTareasUbicaciones, setAbrirTareasUbicaciones] = useState(false)
   const [revisionVentaVoz, setRevisionVentaVoz] = useState(0)
 
   useEffect(() => {
@@ -206,6 +211,23 @@ export default function Home() {
       if (!respuesta?.ok) return
       const body = await respuesta.json() as { panel?: PanelEntregas }
       if (activo) setAvisosEntregas((body.panel?.entregas || []).filter((entrega) => requiereConfirmacion(entrega)).length)
+    }
+    void consultar()
+    const temporizador = window.setInterval(() => void consultar(), 60_000)
+    return () => { activo = false; window.clearInterval(temporizador) }
+  }, [perfilUsuario])
+
+  // Tareas de búsqueda pendientes (FAST LOOK 3D) para la campana; sin la Fase B instalada el servidor responde 0.
+  useEffect(() => {
+    if (!perfilUsuario) return
+    let activo = true
+    const consultar = async () => {
+      const { data } = await supabase.auth.getSession()
+      if (!data.session?.access_token) return
+      const respuesta = await fetch('/api/ubicaciones?vista=contador', { headers: { Authorization: `Bearer ${data.session.access_token}` }, cache: 'no-store' }).catch(() => null)
+      if (!respuesta?.ok) return
+      const body = await respuesta.json().catch(() => null) as { total?: number } | null
+      if (activo) setAvisosUbicaciones(Number(body?.total) || 0)
     }
     void consultar()
     const temporizador = window.setInterval(() => void consultar(), 60_000)
@@ -1116,6 +1138,16 @@ const fetchMovimientosClientes = async () => {
     return () => { window.removeEventListener('keydown', alPresionar, true); window.removeEventListener('keyup', soltar, true) }
   }, [sesionLista])
 
+  // Etiqueta QR de ubicación (?ubicacion=<id>): abre «¿Dónde está?» en esa ubicación y se limpia de la dirección.
+  useEffect(() => {
+    if (!sesionLista) return
+    const id = ubicacionDeUrl(window.location.search)
+    if (!id) return
+    const url = new URL(window.location.href); url.searchParams.delete('ubicacion')
+    window.history.replaceState(window.history.state, '', url)
+    queueMicrotask(() => { setTab('ubicaciones'); setUbicacionQr({ id, n: Date.now() }) })
+  }, [sesionLista])
+
   const cargarTicketHistorico = async (ticketId: string) => {
     const [normales, personalizadas, externas, cabecera, ventaVoz, devolucionesTicket] = await Promise.all([
       supabase.from('ventas').select('*').eq('ticket_id', ticketId).order('created_at', { ascending: true }),
@@ -1874,8 +1906,8 @@ const abrirWhatsAppCliente = (cliente: Cliente) => {
       tab={tab}
       usuarioRol={usuarioRol}
       fechaOperativa={fechaOperativa}
-      notificaciones={avisosEntregas}
-      onNotificaciones={() => setTab('entregas-proximas')}
+      notificaciones={avisosEntregas + avisosUbicaciones}
+      onNotificaciones={() => { if (avisosEntregas > 0 || !avisosUbicaciones) setTab('entregas-proximas'); else { setAbrirTareasUbicaciones(true); setTab('ubicaciones') } }}
       usuarioNombre={perfilUsuario.nombre}
       usuarioCorreo={perfilUsuario.correo}
       onCambiarTab={(nuevaTab) => {
@@ -2257,6 +2289,7 @@ const abrirWhatsAppCliente = (cliente: Cliente) => {
         {tab === 'dashboard' && <Dashboard />}
         {tab === 'check-in' && <CheckIn />}
         {tab === 'cajas-tianguis' && <PreparacionCajasTianguis />}
+        {tab === 'ubicaciones' && <LocalizacionFastLook productos={productos} onAgregar={(producto) => agregarAlCarrito(producto, false)} onIrAVenta={() => setTab('venta')} ubicacionInicial={ubicacionQr} abrirTareas={abrirTareasUbicaciones} onTareasAbiertas={() => setAbrirTareasUbicaciones(false)} />}
         {tab === 'entregas-proximas' && <EntregasProximas />}
         {tab === 'usuarios' && <GestionUsuarios />}
         {tab === 'productos-personalizados' && usuarioRol === 'Admin' && <CalculadorasPersonalizadas onAgregar={agregarPersonalizado} />}

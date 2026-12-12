@@ -1,0 +1,24 @@
+newmtl Madera_blanca
+Ka 0.24 0.24 0.24
+Kd 0.96 0.955 0.94
+Ks 0.45 0.45 0.45
+Ns 12
+illum 2
+d 1
+
+newmtl Cristal
+Ka 0.24 0.24 0.24
+Kd 0.68 0.88 0.93
+Ks 0.45 0.45 0.45
+Ns 96
+illum 2
+d 0.16
+
+newmtl Aluminio
+Ka 0.24 0.24 0.24
+Kd 0.42 0.46 0.49
+Ks 0.45 0.45 0.45
+Ns 65
+illum 2
+d 1
+

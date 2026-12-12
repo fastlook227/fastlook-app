@@ -31,6 +31,7 @@ export type Tab =
   | 'entregas-proximas'
   | 'pos-config'
   | 'catalogo-proveedores'
+  | 'ubicaciones'
 
 export interface Producto {
   id: string

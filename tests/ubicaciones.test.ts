@@ -1,0 +1,164 @@
+// FAST LOOK 3D · Fase A: búsqueda «¿Dónde está?», árbol de ubicaciones y límites de seguridad de la interfaz/API.
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { registerHooks } from 'node:module'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import test from 'node:test'
+import type { Producto } from '../types/index.ts'
+import type { PanelUbicaciones, Ubicacion } from '../types/ubicaciones.ts'
+
+const RAIZ = new URL('../', import.meta.url)
+registerHooks({
+  resolve(especificador, contexto, siguiente) {
+    if (especificador.startsWith('@/')) {
+      const archivo = ['.ts', '.tsx'].map((ext) => fileURLToPath(new URL(especificador.slice(2), RAIZ)) + ext).find((ruta) => existsSync(ruta))
+      if (archivo) return { url: pathToFileURL(archivo).href, shortCircuit: true }
+    }
+    return siguiente(especificador, contexto)
+  },
+})
+// @ts-expect-error Node ejecuta TypeScript nativo y requiere la extensión explícita.
+const U = await import('../utils/ubicaciones.ts')
+
+const prod = (id: string, nombre: string, extra: Record<string, unknown> = {}) =>
+  ({ id, codigo: `FL-${id}`, nombre, tipo: 'REFACCIONES', precio: 100, costo: 50, stock: 3, stock_minimo: 1, ubicacion: '', proveedor: 'REMO', imagen_url: '', archivado: false, ...extra }) as unknown as Producto
+const PRODUCTOS = [
+  prod('01', 'Chicote de clutch FT150', { tipo: 'CHICOTES' }),
+  prod('02', 'Balata delantera DM150', { tipo: 'BALATAS', stock: 0, codigo_barras: '7501234567890' }),
+  prod('03', 'Casco Kov Negro', { tipo: 'CASCOS', talla: 'L', certificacion: 'DOT' }),
+  prod('04', 'Chicote viejo', { archivado: true }),
+  prod('05', 'Foco H4 12V'),
+]
+const ubi = (id: string, codigo: string, padre: string | null, extra: Partial<Ubicacion> = {}) =>
+  ({ id, codigo, nombre: `Nombre ${codigo}`, tipo: 'MUEBLE', padre_id: padre, instrucciones: null, observaciones: null, foto_ruta: null, miniatura_ruta: null, orden: 0, referencia_3d: null, activa: true, version: 1, updated_at: '', ...extra }) as Ubicacion
+const PANEL: PanelUbicaciones = {
+  es_kikeadmin: false,
+  ubicaciones: [ubi('L', 'FL', null, { tipo: 'ESTABLECIMIENTO' }), ubi('V1', 'V1', 'L', { nombre: 'Vitrina 1' }), ubi('A2', 'V1-A2', 'V1', { tipo: 'COMPARTIMENTO' }), ubi('Z7', 'Z7', 'L'), ubi('E6', 'E6', 'L')],
+  asignaciones: [
+    { id: 'x1', ubicacion_id: 'Z7', producto_id: '01', rol: 'ALMACEN', notas: null, confirmado_at: null, confirmado_por_nombre: null },
+    { id: 'x2', ubicacion_id: 'A2', producto_id: '01', rol: 'PRINCIPAL', notas: null, confirmado_at: '2026-12-10T12:00:00Z', confirmado_por_nombre: 'Ana' },
+    { id: 'x3', ubicacion_id: 'A2', producto_id: '02', rol: 'SECUNDARIA', notas: null, confirmado_at: null, confirmado_por_nombre: null },
+  ],
+  alias: [{ producto_id: '05', palabras: 'faro, foco de cuarto' }],
+  reportes: [],
+}
+const indice = U.indexarUbicaciones(PANEL)
+const ids = (r: { producto: Producto }[]) => r.map((x) => x.producto.id)
+
+test('búsqueda: sin acentos, mayúsculas ni espacios; varias palabras en cualquier orden', () => {
+  assert.deepEqual(ids(U.buscarProductos(PRODUCTOS, indice, 'CLUTCH chicote')), ['01'])
+  assert.deepEqual(ids(U.buscarProductos(PRODUCTOS, indice, 'ft 150')), ['01'], 'medida con espacio')
+  assert.deepEqual(ids(U.buscarProductos(PRODUCTOS, indice, 'balatá dm150')), ['02'])
+  assert.deepEqual(ids(U.buscarProductos(PRODUCTOS, indice, 'fl-03')), ['03'], 'por código')
+  assert.deepEqual(ids(U.buscarProductos(PRODUCTOS, indice, '7501234567890')), ['02'], 'por código de barras')
+  assert.deepEqual(ids(U.buscarProductos(PRODUCTOS, indice, 'kov l dot')), ['03'], 'características')
+  assert.deepEqual(ids(U.buscarProductos(PRODUCTOS, indice, 'faro')), ['05'], 'nombre común del cliente')
+  assert.deepEqual(ids(U.buscarProductos(PRODUCTOS, indice, 'v1 a2')).sort(), ['01', '02'], 'por código de ubicación')
+  assert.deepEqual(ids(U.buscarProductos(PRODUCTOS, indice, 'chicote')), ['01'], 'nunca archivados')
+  assert.deepEqual(U.buscarProductos(PRODUCTOS, indice, '   '), [])
+  assert.deepEqual(U.buscarProductos(PRODUCTOS, indice, 'xyz inexistente'), [])
+})
+
+test('ubicaciones de un producto: principal primero; búsqueda de ubicación por código', () => {
+  assert.deepEqual(indice.porProducto.get('01')!.map((a) => a.rol), ['PRINCIPAL', 'ALMACEN'])
+  assert.deepEqual(U.buscarUbicaciones(indice, 'v1a2').map((u) => u.codigo), ['V1-A2'])
+  assert.equal(U.buscarUbicaciones(indice, 'v1')[0].codigo, 'V1', 'coincidencia exacta primero')
+  assert.deepEqual(U.buscarUbicaciones(indice, 'vitrina').map((u) => u.codigo), ['V1'])
+})
+
+test('árbol: ruta, descendientes, vacías y productos sin ubicación', () => {
+  assert.equal(U.textoRuta(indice, 'A2'), 'FL › V1 › V1-A2')
+  assert.deepEqual([...U.descendientes(indice, 'V1')].sort(), ['A2', 'V1'])
+  assert.deepEqual(U.ubicacionesVacias(indice).map((u) => u.codigo), ['E6'], 'V1 y FL contienen productos dentro')
+  assert.deepEqual(U.productosSinUbicacion(PRODUCTOS, indice).map((p) => p.id), ['03', '05'])
+  // Un padre roto (inactivo, oculto al vendedor) no hace desaparecer a sus hijos: suben a la raíz.
+  const huerfano = U.indexarUbicaciones({ ...PANEL, ubicaciones: [ubi('A9', 'A9', 'NO-VISIBLE')] })
+  assert.deepEqual(huerfano.hijos.get(null)!.map((u) => u.codigo), ['A9'])
+})
+
+test('confirmación: nunca afirma presencia física sin confirmar', () => {
+  assert.equal(U.textoConfirmacion({ confirmado_at: null, confirmado_por_nombre: null }), 'Sin confirmación física')
+  assert.equal(U.textoConfirmacion({ confirmado_at: '2026-12-10T12:00:00Z', confirmado_por_nombre: 'Ana' }, new Date('2026-12-12T13:00:00Z')), 'Visto hace 2 días por Ana')
+  assert.equal(U.textoConfirmacion({ confirmado_at: '2026-12-12T12:00:00Z', confirmado_por_nombre: null }, new Date('2026-12-12T13:00:00Z')), 'Visto hoy')
+})
+
+const fuente = (ruta: string) => readFileSync(new URL(ruta, RAIZ), 'utf8')
+test('seguridad: el módulo no escribe productos, organiza sólo KIKEADMIN y la ruta lo exige antes de las RPC de organización', async () => {
+  const api = fuente('app/api/ubicaciones/route.ts'), fotos = fuente('app/api/ubicaciones/fotos/route.ts')
+  const ui = ['components/ubicaciones/LocalizacionFastLook.tsx', 'components/ubicaciones/AdministrarUbicaciones.tsx', 'components/ubicaciones/comun.tsx'].map(fuente).join('\n')
+  for (const texto of [api, fotos, ui]) {
+    assert.doesNotMatch(texto, /from\('productos'\)|\.from\("productos"\)|operar_producto_admin|stock\s*:|precio\s*:/, 'nunca toca productos, stock ni precio')
+    assert.doesNotMatch(texto, /from\('ubicaciones/, 'nunca consulta las tablas directo')
+  }
+  const corte = api.indexOf('await exigirKikeadminNomina(request)\n    switch')
+  assert.ok(corte > 0 && corte > api.indexOf("'reportar'") && corte < api.indexOf("'guardar_ubicacion'"), 'confirmar/reportar antes; organizar después de exigir KIKEADMIN')
+  assert.match(fotos, /await exigirKikeadminNomina\(request\)/)
+  assert.match(ui, /const esAdmin = !!panel\?\.es_kikeadmin/)
+  for (const s of ['solicitudes', 'etiquetas', 'administrar']) {
+    assert.match(ui, new RegExp(`esAdmin && pestana\\('${s}'`), `pestaña ${s} sólo KIKEADMIN`)
+    assert.match(ui, new RegExp(`seccion === '${s}' && esAdmin`), `vista ${s} sólo KIKEADMIN`)
+  }
+  // @ts-expect-error Node ejecuta TypeScript nativo y requiere la extensión explícita.
+  const { obtenerNavegacionVisible } = await import('../lib/navegacion/configuracion.ts')
+  for (const rol of ['Admin', 'Vendedor'] as const) assert.ok((obtenerNavegacionVisible(rol, true, false, '2026-12-02') as { tab: string }[]).some((i) => i.tab === 'ubicaciones'))
+})
+
+// ---------- FAST LOOK 3D: QR, mapa y operaciones ----------
+const ID = '4c94110e-a698-4a63-adf8-e517eab66e22'
+test('QR: dirección permanente pública; lee la nueva y la de prueba M2; rechaza lo demás', () => {
+  assert.equal(U.urlEtiquetaUbicacion('https://fastlook.example/', ID), `https://fastlook.example/?ubicacion=${ID}`)
+  assert.equal(U.idUbicacionDeQr(`https://fastlook.example/?ubicacion=${ID.toUpperCase()}`), ID)
+  assert.equal(U.idUbicacionDeQr(`FASTLOOK:UBI:${ID}`), ID, 'formato de la etiqueta M2')
+  for (const malo of ['FASTLOOK:UBI:123', 'https://x/?ubicacion=no-es-uuid', '7501234567890', '']) assert.equal(U.idUbicacionDeQr(malo), null, malo)
+  assert.equal(U.ubicacionDeUrl(`?atajo=venta&ubicacion=${ID}`), ID)
+  for (const origen of ['https://fastlook.example', 'https://app.vercel.app']) assert.ok(U.origenValidoParaEtiquetas(origen), origen)
+  for (const origen of ['http://fastlook.example', 'https://localhost:3000', 'https://192.168.1.20:3000', 'https://10.0.0.5', 'https://172.20.1.1', 'nada']) assert.ok(!U.origenValidoParaEtiquetas(origen), origen)
+})
+
+test('mapa: un compartimento hereda el mueble de su ubicación superior; marcadores sólo de activas con punto', () => {
+  const ref = (objeto_id?: string, punto?: number[]) => ({ version: 1, ...(objeto_id ? { objeto_id } : {}), ...(punto ? { punto } : {}) })
+  const i = U.indexarUbicaciones({ ...PANEL, ubicaciones: [
+    ubi('V1', 'V1', null, { referencia_3d: ref('pieza-7') }), ubi('A2', 'V1-A2', 'V1'), ubi('A3', 'V1-A3', 'V1', { referencia_3d: ref('pieza-7', [10, 80, 20]) }),
+    ubi('X', 'X', null, { referencia_3d: { version: 2, objeto_id: 'otra' } }), ubi('B', 'B', null, { activa: false, referencia_3d: ref(undefined, [1, 2, 3]) }),
+  ] })
+  const a2 = U.referenciaMapaDe(i, 'A2')!
+  assert.equal(a2.objeto_id, 'pieza-7'); assert.equal(a2.heredada, true); assert.equal(a2.desde.codigo, 'V1')
+  assert.deepEqual(U.referenciaMapaDe(i, 'A3')!.punto, [10, 80, 20])
+  assert.equal(U.referenciaMapaDe(i, 'X'), null, 'versión desconocida se ignora')
+  assert.deepEqual(U.ubicacionesDeObjeto(i, 'pieza-7').map((u) => u.codigo).sort(), ['V1', 'V1-A3'])
+  assert.deepEqual(U.marcadoresMapa(i), [{ id: 'A3', punto: [10, 80, 20] }])
+})
+
+test('ubicaciones anteriores: productos.ubicacion no se muestra; el visor 3D sólo se carga bajo demanda', () => {
+  const ui = ['components/ubicaciones/LocalizacionFastLook.tsx', 'components/ubicaciones/LlegoMercancia.tsx', 'components/ubicaciones/TareasUbicaciones.tsx', 'components/mapa3d/MapaFastLook.tsx'].map(fuente).join('\n')
+  assert.doesNotMatch(ui, /\b(producto|p|exacto)\.ubicacion\b/, 'nunca lee producto.ubicacion')
+  assert.doesNotMatch(ui, /Nota anterior/)
+  const mapa = fuente('components/mapa3d/MapaFastLook.tsx')
+  assert.match(mapa, /dynamic\(\(\) => import\('@\/components\/mapa3d\/VisorMapa3D'\), \{\s*ssr: false/)
+  for (const archivo of ['components/mapa3d/MapaFastLook.tsx', 'components/mapa3d/PlanoMapa2D.tsx', 'components/ubicaciones/LocalizacionFastLook.tsx', 'app/page.tsx'])
+    assert.doesNotMatch(fuente(archivo), /from 'three'|motorMapa3D'/, `${archivo} no importa three.js de forma estática`)
+})
+
+test('operaciones: acomodar y responder no tocan existencias; crear/finalizar solicitudes después de exigir KIKEADMIN', () => {
+  const api = fuente('app/api/ubicaciones/route.ts')
+  const corte = api.indexOf('await exigirKikeadminNomina(request)\n    switch')
+  for (const libre of ["'acomodar'", "'aceptar'", "'responder'"]) assert.ok(api.indexOf(libre) < corte, `${libre} para cualquier trabajador`)
+  for (const admin of ["'crear_solicitud_busqueda'", "'finalizar_solicitud_busqueda'", "'vincular_ubicacion_3d'"]) assert.ok(api.indexOf(admin) > corte, `${admin} sólo KIKEADMIN`)
+  const ops = ['components/ubicaciones/LlegoMercancia.tsx', 'components/ubicaciones/TareasUbicaciones.tsx', 'components/ubicaciones/EtiquetasQR.tsx', 'utils/pdfEtiquetasUbicaciones.ts'].map(fuente).join('\n')
+  assert.doesNotMatch(ops, /from\('productos'\)|operar_producto_admin|stock\s*:|precio\s*:|actualizar_stock/)
+  const sql = fuente('fastlook_ubicaciones_fase_b.sql')
+  assert.doesNotMatch(sql, /update\s+public\.productos/i, 'la Fase B nunca modifica productos')
+})
+
+test('etiquetas: dirección oficial fija; el API sólo llama RPC instaladas por las Fases A y B', () => {
+  assert.equal(U.ORIGEN_OFICIAL_FASTLOOK, 'https://fastlook-app.vercel.app')
+  assert.ok(U.origenValidoParaEtiquetas(U.ORIGEN_OFICIAL_FASTLOOK))
+  assert.equal(U.urlEtiquetaUbicacion(U.ORIGEN_OFICIAL_FASTLOOK, ID), `https://fastlook-app.vercel.app/?ubicacion=${ID}`)
+  assert.match(fuente('components/ubicaciones/EtiquetasQR.tsx'), /NEXT_PUBLIC_FASTLOOK_URL\?\.trim\(\) \|\| ORIGEN_OFICIAL_FASTLOOK/)
+  const sql = fuente('fastlook_ubicaciones.sql') + fuente('fastlook_ubicaciones_fase_b.sql')
+  const instaladas = new Set([...sql.matchAll(/create or replace function public\.(\w+)/g)].map((m) => m[1]))
+  const llamadas = ['app/api/ubicaciones/route.ts', 'app/api/ubicaciones/fotos/route.ts'].flatMap((r) => [...fuente(r).matchAll(/(?:ejecutarRpc\(request, |\.rpc\()'(\w+)'/g)].map((m) => m[1]))
+  assert.ok(llamadas.length >= 20, `RPC encontradas: ${llamadas.length}`)
+  for (const f of llamadas) assert.ok(instaladas.has(f), `${f} existe en la migración`)
+  for (const f of llamadas) assert.ok(!f.startsWith('_'), `${f}: nunca una función interna`)
+})
