@@ -168,3 +168,19 @@ export const ubicacionesDeObjeto = (indice: IndiceUbicaciones, objetoId: string)
 /** Marcadores (puntos) registrados para dibujar en el mapa. */
 export const marcadoresMapa = (indice: IndiceUbicaciones) =>
   [...indice.porId.values()].flatMap((u) => { const r = leerReferencia(u.referencia_3d); return u.activa && r?.punto ? [{ id: u.id, punto: r.punto }] : [] })
+
+/** Dónde se puede guardar un producto desde un mueble: sus ubicaciones activas y todo lo que contienen, en orden de ruta. */
+export function destinosDesde(indice: IndiceUbicaciones, raices: string[]): Ubicacion[] {
+  const ids = new Set(raices.flatMap((id) => [...descendientes(indice, id)]))
+  return [...ids].map((id) => indice.porId.get(id)).filter((u): u is Ubicacion => !!u?.activa)
+    .sort((a, b) => textoRuta(indice, a.id).localeCompare(textoRuta(indice, b.id), 'es'))
+}
+
+/**
+ * Papel sugerido al guardar un producto en una ubicación: principal si todavía no tiene una;
+ * si ya la tiene en otro lugar, secundaria (elegir principal ahí movería la principal actual).
+ */
+export function rolSugerido(indice: IndiceUbicaciones, productoId: string, ubicacionId: string): RolUbicacion {
+  const principal = (indice.porProducto.get(productoId) || []).find((a) => a.rol === 'PRINCIPAL')
+  return !principal || principal.ubicacion_id === ubicacionId ? 'PRINCIPAL' : 'SECUNDARIA'
+}

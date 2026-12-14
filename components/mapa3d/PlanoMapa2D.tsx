@@ -16,7 +16,9 @@ export default function PlanoMapa2D({ distribucion, seleccionId, codigos, marcad
   const l = useMemo(() => limitesDistribucion(distribucion), [distribucion])
   const margen = 40
   // Lo alto (repisas, exhibidores colgados) se dibuja encima de lo que está en el piso.
-  const muebles = useMemo(() => [...distribucion.muebles].sort((a, b) => a.elevacion - b.elevacion), [distribucion])
+  // Los volúmenes (compartimentos) van al final para quedar encima de su mueble; los grupos no se dibujan.
+  const muebles = useMemo(() => distribucion.muebles.filter((m) => m.tipo !== 'GRUPO')
+    .sort((a, b) => Number(a.tipo === 'VOLUMEN') - Number(b.tipo === 'VOLUMEN') || a.elevacion - b.elevacion), [distribucion])
   return <svg className="fl-mapa-plano" viewBox={`${l.minX - margen} ${l.minY - margen} ${l.maxX - l.minX + margen * 2} ${l.maxY - l.minY + margen * 2}`} role="img" aria-label="Plano del establecimiento">
     <rect x={l.minX - margen} y={l.minY - margen} width={l.maxX - l.minX + margen * 2} height={l.maxY - l.minY + margen * 2} fill="#f5f6f8" />
     {distribucion.paredes.map((p) => <line key={p.id} x1={p.x1} y1={p.y1} x2={p.x2} y2={p.y2} stroke="#101010" strokeWidth={p.grosor} strokeLinecap="square" />)}
@@ -26,8 +28,10 @@ export default function PlanoMapa2D({ distribucion, seleccionId, codigos, marcad
       if (m.tipo === 'PUERTA') return <polygon key={m.id} points={puntos} fill="#ffffff" stroke="#858b94" strokeWidth={1} />
       return <g key={m.id} className="fl-mapa-plano-mueble" role="button" tabIndex={0} aria-label={`${nombreMueble(m.nombre)}${codigo ? ` · ${codigo}` : ''}`}
         onClick={() => onSeleccion(m)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSeleccion(m) } }}>
-        <polygon points={puntos} fill={elegido ? '#d60000' : codigo ? '#242424' : m.elevacion > 0 ? '#c9ccd1' : '#858b94'} fillOpacity={m.elevacion > 0 ? 0.75 : 0.9}
-          stroke={elegido ? '#a90000' : '#ffffff'} strokeWidth={elegido ? 4 : 1.5} />
+        {m.tipo === 'VOLUMEN'
+          ? <polygon points={puntos} fill={elegido ? '#d60000' : '#ffffff'} fillOpacity={elegido ? 0.6 : 0.25} stroke={elegido ? '#a90000' : '#d60000'} strokeWidth={2} strokeDasharray="6 4" />
+          : <polygon points={puntos} fill={elegido ? '#d60000' : codigo ? '#242424' : m.elevacion > 0 ? '#c9ccd1' : '#858b94'} fillOpacity={m.elevacion > 0 ? 0.75 : 0.9}
+            stroke={elegido ? '#a90000' : '#ffffff'} strokeWidth={elegido ? 4 : 1.5} />}
         {(codigo || Math.max(m.ancho, m.profundo) >= 100) && <text x={m.x} y={m.y} textAnchor="middle" dominantBaseline="middle" fontSize={codigo ? 22 : 13} fontWeight={800}
           fill={elegido || codigo ? '#ffffff' : '#101010'} pointerEvents="none">{codigo || nombreMueble(m.nombre)}</text>}
       </g>

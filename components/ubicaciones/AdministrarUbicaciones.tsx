@@ -3,12 +3,13 @@
 import { useMemo, useState } from 'react'
 import { ArrowRightLeft, Camera, Eye, History, Pencil, Plus, Power, Star, Trash2 } from 'lucide-react'
 import { encabezadosUbicaciones, FotoUbicacion, type OperarUbicaciones } from '@/components/ubicaciones/comun'
+import ImportarSh3d from '@/components/ubicaciones/ImportarSh3d'
 import type { Producto } from '@/types'
 import type { CambioUbicacion, PanelUbicaciones, RolUbicacion, TipoUbicacion, Ubicacion } from '@/types/ubicaciones'
 import { crearVariantesImagenProducto } from '@/utils/imagenes'
 import { buscarProductos, descendientes, ETIQUETA_ROL, productosSinUbicacion, textoRuta, TIPOS_UBICACION, ubicacionesVacias, type IndiceUbicaciones } from '@/utils/ubicaciones'
 
-type Vista = 'ubicaciones' | 'asignar' | 'pendientes' | 'reportes' | 'historial'
+type Vista = 'ubicaciones' | 'importar' | 'asignar' | 'pendientes' | 'reportes' | 'historial'
 interface Props {
   panel: PanelUbicaciones
   indice: IndiceUbicaciones
@@ -169,11 +170,12 @@ export default function AdministrarUbicaciones({ panel, indice, productos, produ
     {historial?.map((h, i) => <div key={i} className="fl-ubi-fila"><div><strong>{h.operacion.replaceAll('_', ' ')} · {h.ubicacion_id ? textoRuta(indice, h.ubicacion_id) || String(h.despues?.codigo ?? h.antes?.codigo ?? '') : ''}{h.producto_id ? ` · ${productosPorId.get(h.producto_id)?.nombre || 'producto'}` : ''}</strong><small>{h.actor_nombre} · {fecha(h.created_at)}</small></div></div>)}
   </div>
 
-  const vistas: [Vista, string][] = [['ubicaciones', 'Ubicaciones'], ['asignar', 'Asignar productos'], ['pendientes', `Pendientes (${sinUbicacion.length})`], ['reportes', `Reportes (${panel.reportes.filter((r) => r.estado === 'ABIERTO').length})`], ['historial', 'Historial']]
+  const vistas: [Vista, string][] = [['ubicaciones', 'Ubicaciones'], ['importar', 'Importar Sweet Home 3D'], ['asignar', 'Asignar productos'], ['pendientes', `Pendientes (${sinUbicacion.length})`], ['reportes', `Reportes (${panel.reportes.filter((r) => r.estado === 'ABIERTO').length})`], ['historial', 'Historial']]
   return <section className="fl-ubi-seccion fl-ubi-admin">
     <p className="fl-ubi-nota">Sólo KIKEADMIN. Organizar ubicaciones nunca cambia precios ni existencias.</p>
     <nav className="fl-ubi-subtabs">{vistas.map(([v, t]) => <button key={v} type="button" className={vista === v ? 'activo' : ''} onClick={() => setVista(v)}>{t}</button>)}</nav>
     {vista === 'ubicaciones' && vistaUbicaciones()}
+    {vista === 'importar' && <ImportarSh3d panel={panel} productos={productos} onRecargar={onRecargar} />}
     {vista === 'asignar' && vistaAsignar()}
     {vista === 'pendientes' && vistaPendientes()}
     {vista === 'reportes' && vistaReportes()}

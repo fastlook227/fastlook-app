@@ -1,0 +1,12 @@
+newmtl Negro
+Kd 0.06275 0.07059 0.09020
+Ks 0.09 0.09 0.09
+Ns 65
+illum 2
+
+newmtl Grafito
+Kd 0.09804 0.10196 0.11373
+Ks 0.09 0.09 0.09
+Ns 65
+illum 2
+

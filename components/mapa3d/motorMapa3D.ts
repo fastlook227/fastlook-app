@@ -6,18 +6,20 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { MTLLoader } from 'three/examples/jsm/loaders/MTLLoader.js'
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js'
 import {
-  ALTURA_OJOS, direccionYaw, limitesDistribucion, moverConColision, obstaculos, puntoFrenteA, puntoInicio, rotacionDesdeYaw, tramosPared,
-  type DistribucionMapa, type MuebleSh3d, type Segmento,
+  ajustarEscalaAuto, ALTURA_OJOS, contieneVolumen, frenteMueble, posicionFoco, direccionYaw, escalaInicial, escalaMaxima, limitesDistribucion, moverConColision, obstaculos, puntoFrenteA, puntoInicio,
+  rotacionDesdeYaw, tramosPared, type CalidadMapa, type DistribucionMapa, type EstadoAuto, type MuebleSh3d, type Segmento,
 } from '../../utils/mapa3d'
 
 export type ModoMapa = 'recorrido' | 'aerea'
 export interface MarcadorMapa { id: string; punto: [number, number, number]; destacado?: boolean }
+/** Lo que muestra el diagnóstico de KIKEADMIN. fps y cuadroMs son null en reposo (no se dibuja si nada cambia). */
+export interface EstadisticasMapa { fps: number | null; cuadroMs: number | null; llamadas: number; triangulos: number; calidad: CalidadMapa; escala: number }
 export interface OpcionesMotor {
   distribucion: DistribucionMapa
   ruta: string
   /** Encabezados para descargar los modelos (sesión: los archivos no son públicos). */
   encabezados?: HeadersInit
-  calidad: 'alta' | 'baja'
+  calidad: CalidadMapa
   onProgreso?: (cargados: number, total: number) => void
   onListo?: (info: { inicioAjustado: boolean }) => void
   onSeleccion?: (mueble: MuebleSh3d | null, punto: [number, number, number] | null) => void
@@ -31,6 +33,9 @@ export interface MotorMapa {
   marcadores: (lista: MarcadorMapa[]) => void
   mover: (adelante: number, lateral: number) => void
   girar: (dx: number, dy: number) => void
+  /** Cambia la calidad sin recrear el visor (sólo la resolución interna). */
+  calidad: (calidad: CalidadMapa) => void
+  estadisticas: () => EstadisticasMapa
   destruir: () => void
 }
 
@@ -127,6 +132,61 @@ export async function leerModelo(textoObj: string, leerMtl: (nombre: string) => 
   return { objeto, caja: new THREE.Box3().setFromObject(objeto) }
 }
 
+const claveMaterial = (m: THREE.Material) => {
+  const c = m as THREE.MeshPhongMaterial
+  return [m.type, m.name, c.color?.getHexString(), c.specular?.getHexString(), c.shininess, m.opacity, m.transparent, c.flatShading, m.side, m.depthWrite].join('|')
+}
+
+/**
+ * OBJLoader crea un grupo (= una llamada de dibujo) cada vez que el archivo cambia de material: el Cascos original
+ * tenía 23 444. Aquí se juntan todos los triángulos de un mismo material del modelo en una sola malla.
+ * La geometría y la apariencia no cambian; sólo cuántas veces se le pide dibujar a la GPU.
+ */
+export function fusionarPorMaterial(objeto: THREE.Object3D): THREE.Group {
+  objeto.updateMatrixWorld(true)
+  const lotes = new Map<string, { material: THREE.Material; partes: { geo: THREE.BufferGeometry; inicio: number; cuenta: number }[]; vertices: number }>()
+  const intactos: THREE.Object3D[] = []
+  const usadas = new Set<THREE.BufferGeometry>()
+  objeto.traverse((o) => {
+    const malla = o as THREE.Mesh
+    if (!malla.isMesh) { if (o !== objeto && !o.children.length) intactos.push(o); return }
+    const geo = malla.geometry
+    // shortcut: sólo se fusiona lo que produce OBJLoader (sin índice, sin colores por vértice, sin transformación propia); lo demás queda igual.
+    if (geo.index || geo.attributes.color || !geo.attributes.normal || !malla.matrixWorld.equals(new THREE.Matrix4())) { intactos.push(malla); return }
+    const materiales = Array.isArray(malla.material) ? malla.material : [malla.material]
+    const total = geo.attributes.position.count
+    const grupos = geo.groups.length ? geo.groups : [{ start: 0, count: total, materialIndex: 0 }]
+    for (const g of grupos) {
+      const material = materiales[g.materialIndex ?? 0] ?? materiales[0]
+      const clave = claveMaterial(material)
+      const lote = lotes.get(clave) ?? { material, partes: [], vertices: 0 }
+      const cuenta = Math.min(g.count, total - g.start)
+      if (cuenta <= 0) continue
+      lote.partes.push({ geo, inicio: g.start, cuenta }); lote.vertices += cuenta
+      lotes.set(clave, lote)
+    }
+    usadas.add(geo)
+  })
+  const salida = new THREE.Group()
+  salida.name = objeto.name
+  for (const { material, partes, vertices } of lotes.values()) {
+    const posicion = new Float32Array(vertices * 3), normal = new Float32Array(vertices * 3)
+    let cursor = 0
+    for (const p of partes) {
+      posicion.set((p.geo.attributes.position.array as Float32Array).subarray(p.inicio * 3, (p.inicio + p.cuenta) * 3), cursor * 3)
+      normal.set((p.geo.attributes.normal.array as Float32Array).subarray(p.inicio * 3, (p.inicio + p.cuenta) * 3), cursor * 3)
+      cursor += p.cuenta
+    }
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(posicion, 3))
+    geo.setAttribute('normal', new THREE.BufferAttribute(normal, 3))
+    salida.add(new THREE.Mesh(geo, material))
+  }
+  for (const o of intactos) salida.add(o)
+  for (const geo of usadas) geo.dispose()
+  return salida
+}
+
 /** Paredes con huecos de puertas y piso del color de Sweet Home 3D. */
 export function construirEstructura(d: DistribucionMapa): THREE.Group {
   const grupo = new THREE.Group()
@@ -154,8 +214,13 @@ export function construirEstructura(d: DistribucionMapa): THREE.Group {
 
 export function crearMotorMapa(contenedor: HTMLElement, o: OpcionesMotor): MotorMapa {
   const d = o.distribucion
-  const renderer = new THREE.WebGLRenderer({ antialias: o.calidad === 'alta', powerPreference: 'high-performance', preserveDrawingBuffer: false })
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, o.calidad === 'alta' ? 2 : 1))
+  // El suavizado (MSAA) sólo se puede fijar al crear el lienzo; después la calidad cambia la resolución interna.
+  const renderer = new THREE.WebGLRenderer({ antialias: o.calidad !== 'rendimiento', powerPreference: 'high-performance', preserveDrawingBuffer: false })
+  const dpr = () => window.devicePixelRatio || 1
+  const nav = navigator as Navigator & { deviceMemory?: number }
+  let calidad = o.calidad
+  let auto: EstadoAuto = { escala: escalaInicial(calidad, dpr(), nav.hardwareConcurrency, nav.deviceMemory), ultimoCambio: 0, buenas: 0, cuadroAntes: null, bajarBloqueado: false }
+  renderer.setPixelRatio(auto.escala)
   renderer.outputColorSpace = THREE.SRGBColorSpace
   contenedor.appendChild(renderer.domElement)
   renderer.domElement.style.touchAction = 'none'
@@ -195,6 +260,8 @@ export function crearMotorMapa(contenedor: HTMLElement, o: OpcionesMotor): Motor
   escena.add(resaltado)
   const grupoMarcadores = new THREE.Group()
   escena.add(grupoMarcadores)
+  const geoMarcador = new THREE.SphereGeometry(5, 16, 12)
+  const matMarcador = new THREE.MeshBasicMaterial({ color: '#101010' }), matDestacado = new THREE.MeshBasicMaterial({ color: '#d60000' })
   let animacionFoco: { desde: THREE.Vector3; hasta: THREE.Vector3; objetivoDesde: THREE.Vector3; objetivoHasta: THREE.Vector3; t: number } | null = null
 
   const teclas = new Set<string>()
@@ -202,6 +269,15 @@ export function crearMotorMapa(contenedor: HTMLElement, o: OpcionesMotor): Motor
   const reloj = new THREE.Clock()
   const abortar = new AbortController()
   let destruido = false
+  // Render bajo demanda: sólo se dibuja si algo cambió (cámara, carga, selección, tamaño). En reposo la GPU descansa.
+  let sucio = true
+  const pedirRender = () => { sucio = true }
+  controles.addEventListener('change', pedirRender)
+  let pinHasta = 0 // el marcador rojo rebota unos segundos tras seleccionar y luego se queda quieto
+  const cuadros: number[] = [] // marcas de tiempo de los últimos cuadros dibujados
+  // Cambiar la resolución reasigna el lienzo en la GPU y congela un instante: la automática lo aplica en la siguiente pausa.
+  let escalaPendiente: number | null = null
+  let ultimaInfo = { llamadas: 0, triangulos: 0 }
 
   const ajustarTamano = () => {
     const ancho = contenedor.clientWidth || 1, alto = contenedor.clientHeight || 1
@@ -209,6 +285,7 @@ export function crearMotorMapa(contenedor: HTMLElement, o: OpcionesMotor): Motor
     renderer.domElement.style.width = '100%'
     renderer.domElement.style.height = '100%'
     for (const c of [camaraRecorrido, camaraAerea]) { c.aspect = ancho / alto; c.updateProjectionMatrix() }
+    pedirRender()
   }
   const observador = new ResizeObserver(ajustarTamano)
   observador.observe(contenedor)
@@ -217,22 +294,44 @@ export function crearMotorMapa(contenedor: HTMLElement, o: OpcionesMotor): Motor
   const fijarModo = (nuevo: ModoMapa) => {
     modo = nuevo
     controles.enabled = modo === 'aerea'
+    pedirRender()
     o.onModo?.(modo)
   }
   fijarModo('aerea')
 
   // ---------- carga de modelos (uno por archivo, clonado por pieza) ----------
-  const rutas = [...new Set(d.muebles.map((m) => m.modelo))]
+  const rutas = [...new Set(d.muebles.flatMap((m) => m.modelo ? [m.modelo] : []))]
   let cargados = 0
   o.onProgreso?.(0, rutas.length)
   const modelos = new Map<string, Promise<{ objeto: THREE.Group; caja: THREE.Box3 }>>()
-  for (const ruta of rutas) modelos.set(ruta, cargarModelo(o.ruta, ruta, abortar.signal, o.encabezados).then((r) => { cargados++; if (!destruido) o.onProgreso?.(cargados, rutas.length); return r }))
+  for (const ruta of rutas) modelos.set(ruta, cargarModelo(o.ruta, ruta, abortar.signal, o.encabezados).then((r) => {
+    cargados++; if (!destruido) o.onProgreso?.(cargados, rutas.length)
+    return { objeto: fusionarPorMaterial(r.objeto), caja: r.caja }
+  }))
+  // Volúmenes de selección: cajas invisibles (material.visible = false: cero llamadas de dibujo) que sí reciben clics.
+  const geoVolumen = new THREE.BoxGeometry(1, 1, 1), matVolumen = new THREE.MeshBasicMaterial({ visible: false })
+  for (const m of d.muebles) {
+    if (m.tipo !== 'VOLUMEN') continue
+    const caja = new THREE.Mesh(geoVolumen, matVolumen)
+    caja.scale.set(m.ancho, m.alto, m.profundo)
+    caja.position.set(0, m.alto / 2, 0)
+    const pieza = new THREE.Group()
+    pieza.add(caja)
+    pieza.rotation.y = -m.angulo
+    pieza.position.set(m.x, m.elevacion, m.y)
+    pieza.userData = { muebleId: m.id, volumen: true }
+    pieza.name = m.nombre
+    piezas.set(m.id, pieza)
+    raiz.add(pieza)
+  }
   Promise.all(d.muebles.map(async (m) => {
+    if (!m.modelo) return
     const { objeto, caja } = await modelos.get(m.modelo)!
     if (destruido) return
     const pieza = colocarMueble(objeto, caja, m)
     piezas.set(m.id, pieza)
     raiz.add(pieza)
+    pedirRender()
   })).then(() => { if (!destruido) o.onListo?.({ inicioAjustado: inicio.ajustado }) })
     .catch((e) => { if (!destruido && (e as Error).name !== 'AbortError') o.onError?.(e instanceof Error ? e.message : 'No se pudo cargar el modelo.') })
 
@@ -241,7 +340,10 @@ export function crearMotorMapa(contenedor: HTMLElement, o: OpcionesMotor): Motor
   const puntero = new THREE.Vector2()
   const camaraActiva = () => modo === 'aerea' ? camaraAerea : camaraRecorrido
   const resaltar = (id: string | null, punto?: [number, number, number] | null) => {
+    resaltado.traverse((x) => { const malla = x as THREE.Mesh; if (x !== resaltado) { malla.geometry?.dispose(); (malla.material as THREE.Material | undefined)?.dispose?.() } })
     resaltado.clear()
+    pinHasta = performance.now() + 2500
+    pedirRender()
     const pieza = id ? piezas.get(id) : undefined
     const caja = pieza ? new THREE.Box3().setFromObject(pieza) : null
     if (caja) resaltado.add(new THREE.Box3Helper(caja, new THREE.Color('#d60000')))
@@ -259,10 +361,29 @@ export function crearMotorMapa(contenedor: HTMLElement, o: OpcionesMotor): Motor
   const enfocar = (id: string | null, punto?: [number, number, number] | null) => {
     const { caja, lugar } = resaltar(id, punto)
     if (!lugar || modo !== 'aerea') return
+    const m = id ? d.muebles.find((x) => x.id === id) : undefined
+    // Un compartimento se mira a su centro; lo demás, a su marcador.
+    const objetivo = m?.tipo === 'VOLUMEN' && caja ? caja.getCenter(new THREE.Vector3()) : lugar
     const tam = caja ? caja.getSize(new THREE.Vector3()).length() : 80
-    const direccion = camaraAerea.position.clone().sub(controles.target).normalize()
     const distancia = Math.max(220, tam * 2.2)
-    animacionFoco = { desde: camaraAerea.position.clone(), hasta: lugar.clone().add(direccion.multiplyScalar(distancia)), objetivoDesde: controles.target.clone(), objetivoHasta: lugar.clone(), t: 0 }
+    // Ni paredes ni muebles entre la cámara y el objetivo (sin contar el propio objeto ni el mueble que lo contiene). Sólo cajas: barato.
+    const dentro = m ?? { x: objetivo.x, y: objetivo.z, elevacion: objetivo.y, angulo: 0, ancho: 0, profundo: 0, alto: 0 }
+    const contienen = d.muebles.filter((x) => x.tipo === 'MUEBLE' && x.id !== id && contieneVolumen(x, dentro))
+    // Otras cajas también estorban: en repisas apiladas una caja tapa a la de abajo.
+    const estorban = d.muebles.filter((x) => (x.tipo === 'MUEBLE' || x.tipo === 'VOLUMEN') && x.id !== id && !contienen.includes(x))
+    // Un compartimento se ve por el frente de su mueble (el más chico que lo contiene).
+    const mueble = m?.tipo === 'VOLUMEN' ? [...contienen].sort((a, b) => a.ancho * a.profundo * a.alto - b.ancho * b.profundo * b.alto)[0] : undefined
+    const p = posicionFoco([objetivo.x, objetivo.z, objetivo.y], [camaraAerea.position.x, camaraAerea.position.z, camaraAerea.position.y], distancia, d.paredes, estorban, mueble && frenteMueble(mueble))
+    animacionFoco = { desde: camaraAerea.position.clone(), hasta: new THREE.Vector3(p[0], p[2], p[1]), objetivoDesde: controles.target.clone(), objetivoHasta: objetivo.clone(), t: 0 }
+  }
+  // En primera persona no se mueve a nadie (no atraviesa nada): sólo gira la mirada con suavidad hacia el compartimento.
+  let animacionMirada: { yaw: number; pitch: number; yawHasta: number; pitchHasta: number; t: number } | null = null
+  const mirarA = (m: MuebleSh3d) => {
+    const fx = m.x - jugador.x, fy = m.y - jugador.y, z = m.elevacion + m.alto / 2
+    let yawHasta = Math.atan2(-fx, fy)
+    while (yawHasta - jugador.yaw > Math.PI) yawHasta -= 2 * Math.PI
+    while (yawHasta - jugador.yaw < -Math.PI) yawHasta += 2 * Math.PI
+    animacionMirada = { yaw: jugador.yaw, pitch: jugador.pitch, yawHasta, pitchHasta: Math.max(-1.2, Math.min(1.2, Math.atan2(ALTURA_OJOS - z, Math.hypot(fx, fy)))), t: 0 }
   }
   let arrastre: { x: number; y: number; movido: boolean; id: number } | null = null
   const alPresionar = (e: PointerEvent) => {
@@ -283,12 +404,23 @@ export function crearMotorMapa(contenedor: HTMLElement, o: OpcionesMotor): Motor
     const r = renderer.domElement.getBoundingClientRect()
     puntero.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
     rayo.setFromCamera(puntero, camaraActiva())
-    const impacto = rayo.intersectObjects(raiz.children, true)[0]
-    let nodo: THREE.Object3D | null = impacto?.object ?? null
-    while (nodo && !nodo.userData.muebleId) nodo = nodo.parent
-    const mueble = nodo ? d.muebles.find((m) => m.id === nodo!.userData.muebleId) ?? null : null
+    const impactos = rayo.intersectObjects(raiz.children, true)
+    const muebleDe = (objeto: THREE.Object3D | undefined) => {
+      let nodo: THREE.Object3D | null = objeto ?? null
+      while (nodo && !nodo.userData.muebleId) nodo = nodo.parent
+      return nodo ? d.muebles.find((m) => m.id === nodo!.userData.muebleId) ?? null : null
+    }
+    // Un compartimento (volumen) está dentro de su mueble: gana si lo primero que toca el rayo es ese mueble (nunca una pared u otro mueble).
+    // El vidrio (material casi transparente) no tapa: cuenta lo primero opaco o el propio volumen.
+    const transparente = (i: THREE.Intersection) => { const m = (i.object as THREE.Mesh).material, mat = Array.isArray(m) ? m[i.face?.materialIndex ?? 0] : m; return !!mat?.transparent && mat.opacity < 0.5 }
+    const volumen = impactos.find((i) => i.object.parent?.userData.volumen)
+    const primero = muebleDe(impactos.find((i) => i === volumen || !transparente(i))?.object)
+    const enVolumen = volumen ? muebleDe(volumen.object) : null
+    const impacto = volumen && primero && enVolumen && (primero === enVolumen || contieneVolumen(primero, enVolumen)) ? volumen : impactos[0]
+    const mueble = impacto === volumen ? enVolumen : primero
     const punto: [number, number, number] | null = impacto ? [impacto.point.x, impacto.point.y, impacto.point.z].map((n) => Math.round(n * 10) / 10) as [number, number, number] : null
-    resaltar(mueble?.id ?? null)
+    if (mueble?.tipo === 'VOLUMEN') { if (modo === 'aerea') enfocar(mueble.id); else { resaltar(mueble.id); mirarA(mueble) } }
+    else resaltar(mueble?.id ?? null)
     o.onSeleccion?.(mueble, punto)
   }
   const esCampo = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))
@@ -312,6 +444,7 @@ export function crearMotorMapa(contenedor: HTMLElement, o: OpcionesMotor): Motor
   const girar = (dx: number, dy: number) => {
     jugador.yaw += dx
     jugador.pitch = Math.max(-1.2, Math.min(1.2, jugador.pitch + dy))
+    if (dx || dy) { animacionMirada = null; pedirRender() } // quien mira manda sobre el giro automático
   }
 
   renderer.setAnimationLoop(() => {
@@ -325,7 +458,16 @@ export function crearMotorMapa(contenedor: HTMLElement, o: OpcionesMotor): Motor
         const [fx, fy] = direccionYaw(jugador.yaw), paso = VELOCIDAD * (teclas.has('shift') ? 2 : 1) * dt
         // Derecha de quien mira hacia (fx, fy) con y hacia abajo: (-fy, fx).
         const [x, y] = moverConColision(jugador.x, jugador.y, (fx * adelante - fy * lateral) * paso, (fy * adelante + fx * lateral) * paso, segmentos)
+        if (x !== jugador.x || y !== jugador.y) pedirRender()
         jugador.x = x; jugador.y = y
+      }
+      if (animacionMirada) {
+        animacionMirada.t = Math.min(1, animacionMirada.t + dt / 0.6)
+        const k = 1 - Math.pow(1 - animacionMirada.t, 3)
+        jugador.yaw = animacionMirada.yaw + (animacionMirada.yawHasta - animacionMirada.yaw) * k
+        jugador.pitch = animacionMirada.pitch + (animacionMirada.pitchHasta - animacionMirada.pitch) * k
+        if (animacionMirada.t >= 1) animacionMirada = null
+        pedirRender()
       }
       camaraRecorrido.position.set(jugador.x, ALTURA_OJOS, jugador.y)
       camaraRecorrido.rotation.set(-jugador.pitch, rotacionDesdeYaw(jugador.yaw), 0)
@@ -336,13 +478,44 @@ export function crearMotorMapa(contenedor: HTMLElement, o: OpcionesMotor): Motor
         camaraAerea.position.lerpVectors(animacionFoco.desde, animacionFoco.hasta, k)
         controles.target.lerpVectors(animacionFoco.objetivoDesde, animacionFoco.objetivoHasta, k)
         if (animacionFoco.t >= 1) animacionFoco = null
+        pedirRender()
       }
-      controles.update()
+      if (controles.update()) pedirRender() // inercia de la órbita
     }
+    const ahora = performance.now()
     const pin = resaltado.getObjectByName('pin')
-    if (pin) pin.position.y = pin.userData.base + Math.sin(performance.now() / 250) * 5
+    if (pin && ahora < pinHasta + 300) { pin.position.y = pin.userData.base + (ahora < pinHasta ? Math.sin(ahora / 250) * 5 : 0); pedirRender() }
+    if (escalaPendiente !== null && !sucio && ahora - (cuadros.at(-1) ?? 0) > 250) {
+      renderer.setPixelRatio(escalaPendiente)
+      escalaPendiente = null
+      auto = { ...auto, ultimoCambio: ahora }
+      cuadros.length = 0
+      ajustarTamano()
+    }
+    if (!sucio) return
+    sucio = false
     renderer.render(escena, camaraActiva())
+    ultimaInfo = { llamadas: renderer.info.render.calls, triangulos: renderer.info.render.triangles }
+    cuadros.push(ahora)
+    if (cuadros.length > 90) cuadros.shift()
+    // Automática: cada segundo de movimiento continuo se mide el cuadro típico y se ajusta la resolución con calma.
+    if (calidad === 'auto' && escalaPendiente === null) {
+      const seguidos = intervalosActivos(ahora - 1000)
+      if (seguidos.length >= 20) {
+        const ordenados = [...seguidos].sort((a, b) => a - b), p75 = ordenados[Math.floor(ordenados.length * 0.75)]
+        const nuevo = ajustarEscalaAuto(auto, escalaMaxima('auto', dpr()), p75, ahora)
+        if (nuevo.escala !== auto.escala) escalaPendiente = nuevo.escala
+        if (nuevo !== auto) cuadros.length = 0 // ventana nueva tras cada decisión
+        auto = nuevo
+      }
+    }
   })
+  /** Intervalos entre cuadros dibujados seguidos (ignora pausas de reposo). */
+  function intervalosActivos(desde: number) {
+    const r: number[] = []
+    for (let i = 1; i < cuadros.length; i++) if (cuadros[i - 1] >= desde && cuadros[i] - cuadros[i - 1] < 100) r.push(cuadros[i] - cuadros[i - 1])
+    return r
+  }
 
   return {
     modo: fijarModo,
@@ -357,15 +530,29 @@ export function crearMotorMapa(contenedor: HTMLElement, o: OpcionesMotor): Motor
       return true
     },
     marcadores: (lista) => {
+      // Geometría y materiales compartidos: el panel se recarga tras cada cambio y antes se creaban (sin liberar) en cada recarga.
       grupoMarcadores.clear()
       for (const m of lista) {
-        const esfera = new THREE.Mesh(new THREE.SphereGeometry(m.destacado ? 7 : 5, 16, 12), new THREE.MeshBasicMaterial({ color: m.destacado ? '#d60000' : '#101010' }))
+        const esfera = new THREE.Mesh(geoMarcador, m.destacado ? matDestacado : matMarcador)
+        esfera.scale.setScalar(m.destacado ? 1.4 : 1)
         esfera.position.set(...m.punto)
         grupoMarcadores.add(esfera)
       }
+      pedirRender()
     },
     mover: (adelante, lateral) => { entrada.adelante = adelante; entrada.lateral = lateral },
     girar,
+    calidad: (nueva) => {
+      calidad = nueva
+      escalaPendiente = null // elegida a mano: se aplica ya
+      auto = { ...auto, escala: escalaInicial(nueva, dpr(), nav.hardwareConcurrency, nav.deviceMemory), ultimoCambio: performance.now(), buenas: 0, cuadroAntes: null, bajarBloqueado: false }
+      renderer.setPixelRatio(auto.escala); ajustarTamano(); cuadros.length = 0
+    },
+    estadisticas: () => {
+      const ahora = performance.now(), seguidos = intervalosActivos(ahora - 1000)
+      const cuadroMs = seguidos.length >= 5 && ahora - (cuadros.at(-1) ?? 0) < 250 ? seguidos.reduce((a, b) => a + b, 0) / seguidos.length : null
+      return { fps: cuadroMs ? 1000 / cuadroMs : null, cuadroMs, ...ultimaInfo, calidad, escala: renderer.getPixelRatio() }
+    },
     destruir: () => {
       destruido = true
       abortar.abort()
@@ -383,7 +570,9 @@ export function crearMotorMapa(contenedor: HTMLElement, o: OpcionesMotor): Motor
         malla.geometry?.dispose?.()
         for (const mat of malla.material ? (Array.isArray(malla.material) ? malla.material : [malla.material]) : []) mat.dispose()
       })
+      geoMarcador.dispose(); matMarcador.dispose(); matDestacado.dispose(); geoVolumen.dispose(); matVolumen.dispose()
       renderer.dispose()
+      renderer.forceContextLoss() // libera la GPU de inmediato (los teléfonos permiten pocos contextos WebGL)
       renderer.domElement.remove()
     },
   }

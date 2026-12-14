@@ -1713,6 +1713,21 @@ button.fl-costos-eye:focus-visible{outline:3px solid #f1c40f;outline-offset:2px}
 .fl-ubi-acciones{display:flex;flex-wrap:wrap;align-items:center;gap:7px}
 .fl-ubi-acciones button,.fl-ubi-acciones select,.fl-ubi-acciones input,.fl-ubi-subir{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:8px 12px;color:var(--fl-black);background:#fff;border:1px solid var(--fl-gray-500);border-radius:9px;font:inherit;font-weight:700;cursor:pointer}
 .fl-ubi-acciones button.primario{color:#fff;background:var(--fl-red);border-color:var(--fl-red)}.fl-ubi-acciones button:disabled{opacity:.5;cursor:not-allowed}
+/* Importador Sweet Home 3D (KIKEADMIN) */
+.fl-imp{display:grid;gap:12px}.fl-imp h3{margin:8px 0 0;font-size:1rem}.fl-imp code{padding:1px 5px;background:var(--fl-gray-100);border-radius:5px}
+.fl-imp-ayuda,.fl-imp-bloque{padding:10px 12px;background:#fff;border:1px solid var(--fl-gray-300,#ddd);border-radius:10px}.fl-imp-ayuda summary,.fl-imp-bloque summary{display:flex;align-items:center;gap:6px;font-weight:800;cursor:pointer}
+.fl-imp-ayuda ol,.fl-imp-bloque ul{margin:8px 0 0;padding-left:20px;display:grid;gap:4px}.fl-imp-bloque svg{width:16px;height:16px}
+.fl-imp-bloque.error{border-color:var(--fl-red-pale);background:var(--fl-red-soft)}.fl-imp-bloque.error summary{color:var(--fl-red-dark)}.fl-imp-bloque.aviso{border-color:#f5d48a;background:#fffbeb}
+.fl-imp-archivos{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.fl-imp-archivos>button{min-height:44px;padding:8px 12px;background:#fff;border:1px solid var(--fl-gray-500);border-radius:9px;font-weight:700}
+.fl-imp-archivo{position:relative;display:inline-flex;align-items:center;gap:8px;min-height:48px;padding:8px 14px;color:#fff;background:var(--fl-red);border-radius:10px;font-weight:800;cursor:pointer}.fl-imp-archivo.secundario{color:var(--fl-black);background:#fff;border:1px solid var(--fl-gray-500)}
+.fl-imp-archivo svg{width:18px;height:18px}.fl-imp-archivo input{position:absolute;inset:0;opacity:0;cursor:pointer}.fl-imp-archivo:focus-within{outline:3px solid #2563eb;outline-offset:2px}
+.fl-imp-resumen{display:flex;flex-wrap:wrap;gap:8px}.fl-imp-resumen span{padding:8px 12px;background:var(--fl-gray-100);border-radius:9px}
+.fl-imp-grupo{display:grid;gap:6px;margin:0;padding:10px 12px;border:1px solid var(--fl-gray-300,#ddd);border-radius:10px}.fl-imp-grupo legend{display:flex;align-items:center;gap:10px;padding:0 6px;font-weight:800}
+.fl-imp-grupo legend button{min-height:36px;padding:4px 10px;background:#fff;border:1px solid var(--fl-gray-500);border-radius:8px;font-weight:700;cursor:pointer}.fl-imp-grupo label{display:flex;align-items:flex-start;gap:8px;min-height:32px}.fl-imp-grupo input{width:20px;height:20px;flex:0 0 auto}
+.fl-imp-aplicar small{flex:1 1 100%;color:var(--fl-gray-700)}
+.fl-imp-caja{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:8px 0;border-top:1px solid var(--fl-gray-100)}.fl-imp-caja.pendiente{background:#fffbeb}.fl-imp-caja small{color:var(--fl-gray-700)}
+.fl-imp-caja label:not(:first-child){display:flex;align-items:center;gap:6px;font-weight:700}.fl-imp-caja select{min-height:40px;max-width:min(100%,420px);border:1px solid var(--fl-gray-500);border-radius:8px}
+.fl-ubi-provisional{color:#92400e;font-weight:700}.fl-mapa-ubicacion .fl-ubi-acciones>.fl-ubi-form{flex:1 1 100%}.fl-mapa-productos select{min-height:36px;border:1px solid var(--fl-gray-500);border-radius:8px}
 .fl-ubi-subir{position:relative}.fl-ubi-subir input{position:absolute;width:1px;height:1px;opacity:0}
 .fl-ubi-ubicaciones details{margin-top:8px}.fl-ubi-ubicaciones summary{min-height:40px;padding:8px 0;font-weight:800;cursor:pointer}
 .fl-ubi-asignacion{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:12px;background:var(--fl-gray-100);border-radius:12px}
@@ -1780,4 +1795,17 @@ button.fl-ubi-fila{cursor:pointer}.fl-ubi-fila>div:not(.fl-ubi-acciones){display
 .fl-mapa-productos{display:grid;gap:6px;margin:0;padding:0;list-style:none}.fl-mapa-productos li{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;background:#fff;border-radius:8px}
 .fl-mapa-productos li>span{display:grid}.fl-mapa-productos small{color:var(--fl-gray-700)}.fl-mapa-productos button{min-width:44px;min-height:44px;background:#fff;border:1px solid var(--fl-gray-500);border-radius:8px;cursor:pointer}
 .fl-mapa-admin{display:grid;gap:8px;padding:10px;border:2px dashed var(--fl-black);border-radius:10px}.fl-mapa-admin small{color:var(--fl-gray-700)}
+.fl-mapa-calidad{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 10px;background:#fff;border:1px solid var(--fl-gray-500);border-radius:10px;font-weight:800}.fl-mapa-calidad svg{width:18px;height:18px}
+.fl-mapa-calidad select{min-height:40px;border:0;background:transparent;font:inherit;font-size:16px;font-weight:700}
+.fl-mapa-diagnostico{position:absolute;top:62px;right:10px;display:grid;grid-template-columns:auto auto;gap:2px 10px;margin:0;padding:8px 10px;color:#fff;background:rgba(15,15,15,.8);border-radius:10px;font:12px/1.3 ui-monospace,Consolas,monospace;pointer-events:none;z-index:3}.fl-mapa-diagnostico dt{opacity:.7}.fl-mapa-diagnostico dd{margin:0;text-align:right}
+.fl-ubi-agregar{display:grid;gap:10px;padding:12px;background:#fff;border:2px solid var(--fl-red);border-radius:12px}.fl-ubi-agregar>header{display:flex;align-items:center;justify-content:space-between}
+.fl-ubi-agregar>header button{width:44px;height:44px;background:none;border:1px solid var(--fl-gray-300);border-radius:10px;cursor:pointer}
+.fl-ubi-agregar-abrir{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:52px;width:100%}
+.fl-ubi-agregar-destino{display:grid;gap:4px;font-weight:800}.fl-ubi-agregar-destino select{min-height:48px;padding:8px;border:1px solid var(--fl-gray-500);border-radius:10px;font:inherit;font-size:16px}
+.fl-ubi-agregar-nuevo{justify-self:start;display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:6px 10px;background:none;border:1px dashed var(--fl-gray-500);border-radius:8px;font:inherit;cursor:pointer}
+.fl-ubi-agregar-resultados{display:grid;gap:6px;margin:0;padding:0;list-style:none}.fl-ubi-agregar-resultados button{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:52px;padding:8px 10px;text-align:left;background:var(--fl-gray-100);border:1px solid var(--fl-gray-300);border-radius:10px;font:inherit;cursor:pointer}
+.fl-ubi-agregar-resultados span{display:grid}.fl-ubi-agregar-resultados small{color:var(--fl-gray-700)}.fl-ubi-agregar-resultados em{flex:none;padding:2px 8px;font-style:normal;font-size:.8rem;font-weight:800;background:#fff3cd;border-radius:999px}
+.fl-ubi-agregar-elegido{display:grid;gap:8px;padding:10px;background:var(--fl-gray-100);border-radius:10px}.fl-ubi-agregar-elegido>div{display:grid}.fl-ubi-agregar-elegido fieldset{display:flex;flex-wrap:wrap;gap:12px;margin:0;padding:8px;border:1px solid var(--fl-gray-300);border-radius:8px}
+.fl-ubi-agregar-elegido fieldset label{display:flex;align-items:center;gap:6px;min-height:40px}.fl-ubi-agregar-elegido input[type=radio]{width:22px;height:22px}
+.fl-ubi-agregar-guardados{display:grid;gap:4px;margin:0;padding:8px 10px;list-style:none;background:#e7f6ec;border-radius:10px;font-weight:700}.fl-ubi-agregar-guardados li{display:flex;align-items:center;gap:6px}.fl-ubi-agregar-guardados svg{flex:none;width:18px;height:18px;color:#1d7a3a}
 @media(max-width:900px){.fl-mapa-cuerpo{grid-template-columns:minmax(0,1fr)}.fl-mapa-escena{height:62vh;min-height:360px}.fl-mapa-panel{max-height:none}.fl-mapa-modos button{padding:8px 10px;font-size:.85rem}}

@@ -1,0 +1,30 @@
+newmtl Grafito
+Kd 0.13333 0.14902 0.17255
+Ks 0.09 0.09 0.09
+Ns 65
+illum 2
+
+newmtl Rojo
+Kd 0.79608 0.09020 0.13333
+Ks 0.09 0.09 0.09
+Ns 65
+illum 2
+
+newmtl Humo
+Kd 0.58431 0.66667 0.70980
+Ks 0.09 0.09 0.09
+Ns 65
+illum 2
+
+newmtl Tirador
+Kd 0.20392 0.27451 0.31765
+Ks 0.09 0.09 0.09
+Ns 65
+illum 2
+
+newmtl Etiqueta
+Kd 0.93333 0.95294 0.95686
+Ks 0.09 0.09 0.09
+Ns 65
+illum 2
+

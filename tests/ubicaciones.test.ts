@@ -85,7 +85,7 @@ test('confirmación: nunca afirma presencia física sin confirmar', () => {
 const fuente = (ruta: string) => readFileSync(new URL(ruta, RAIZ), 'utf8')
 test('seguridad: el módulo no escribe productos, organiza sólo KIKEADMIN y la ruta lo exige antes de las RPC de organización', async () => {
   const api = fuente('app/api/ubicaciones/route.ts'), fotos = fuente('app/api/ubicaciones/fotos/route.ts')
-  const ui = ['components/ubicaciones/LocalizacionFastLook.tsx', 'components/ubicaciones/AdministrarUbicaciones.tsx', 'components/ubicaciones/comun.tsx'].map(fuente).join('\n')
+  const ui = ['components/ubicaciones/LocalizacionFastLook.tsx', 'components/ubicaciones/AdministrarUbicaciones.tsx', 'components/ubicaciones/comun.tsx', 'components/ubicaciones/AgregarProductosUbicacion.tsx'].map(fuente).join('\n')
   for (const texto of [api, fotos, ui]) {
     assert.doesNotMatch(texto, /from\('productos'\)|\.from\("productos"\)|operar_producto_admin|stock\s*:|precio\s*:/, 'nunca toca productos, stock ni precio')
     assert.doesNotMatch(texto, /from\('ubicaciones/, 'nunca consulta las tablas directo')
@@ -130,7 +130,7 @@ test('mapa: un compartimento hereda el mueble de su ubicación superior; marcado
 })
 
 test('ubicaciones anteriores: productos.ubicacion no se muestra; el visor 3D sólo se carga bajo demanda', () => {
-  const ui = ['components/ubicaciones/LocalizacionFastLook.tsx', 'components/ubicaciones/LlegoMercancia.tsx', 'components/ubicaciones/TareasUbicaciones.tsx', 'components/mapa3d/MapaFastLook.tsx'].map(fuente).join('\n')
+  const ui = ['components/ubicaciones/LocalizacionFastLook.tsx', 'components/ubicaciones/LlegoMercancia.tsx', 'components/ubicaciones/TareasUbicaciones.tsx', 'components/mapa3d/MapaFastLook.tsx', 'components/ubicaciones/AgregarProductosUbicacion.tsx'].map(fuente).join('\n')
   assert.doesNotMatch(ui, /\b(producto|p|exacto)\.ubicacion\b/, 'nunca lee producto.ubicacion')
   assert.doesNotMatch(ui, /Nota anterior/)
   const mapa = fuente('components/mapa3d/MapaFastLook.tsx')
@@ -161,4 +161,24 @@ test('etiquetas: dirección oficial fija; el API sólo llama RPC instaladas por 
   assert.ok(llamadas.length >= 20, `RPC encontradas: ${llamadas.length}`)
   for (const f of llamadas) assert.ok(instaladas.has(f), `${f} existe en la migración`)
   for (const f of llamadas) assert.ok(!f.startsWith('_'), `${f}: nunca una función interna`)
+})
+
+test('registro rápido: destinos del mueble, papel sugerido y sólo asignar productos existentes (KIKEADMIN)', () => {
+  const inactiva = U.indexarUbicaciones({ ...PANEL, ubicaciones: [...PANEL.ubicaciones, ubi('B3', 'V1-B3', 'V1', { activa: false })] })
+  assert.deepEqual(U.destinosDesde(inactiva, ['V1']).map((u) => u.id), ['V1', 'A2'], 'el mueble y sus compartimentos activos, en orden de ruta')
+  assert.deepEqual(U.destinosDesde(indice, []).map((u) => u.id), [], 'mueble sin ubicación: hay que crearla primero')
+  assert.equal(U.rolSugerido(indice, '05', 'A2'), 'PRINCIPAL', 'sin principal: principal')
+  assert.equal(U.rolSugerido(indice, '01', 'A2'), 'PRINCIPAL', 'ya es su principal')
+  assert.equal(U.rolSugerido(indice, '01', 'Z7'), 'SECUNDARIA', 'tiene principal en otro lado: no se la quita sin querer')
+  const ui = fuente('components/ubicaciones/AgregarProductosUbicacion.tsx')
+  // Sólo dos operaciones: asignar (upsert por ubicación+producto, no duplica) y crear ubicaciones. Nada de productos, stock, precio o costo.
+  assert.deepEqual([...ui.matchAll(/accion: '([a-z-]+)'/g)].map((m) => m[1]).sort(), ['asignar', 'guardar'])
+  assert.doesNotMatch(ui, /\b(stock|precio|costo)\s*:|accion: 'acomodar'/)
+  assert.match(fuente('components/mapa3d/MapaFastLook.tsx'), /esAdmin && indice && esSeleccionable\(seleccion\) && <AgregarProductosUbicacion/)
+  assert.match(fuente('components/ubicaciones/LocalizacionFastLook.tsx'), /actual && esAdmin && actual\.activa && <AgregarProductosUbicacion/)
+  const sql = fuente('fastlook_ubicaciones.sql')
+  assert.match(sql, /on conflict \(ubicacion_id, producto_id\) do update set rol = excluded\.rol/, 'asignar no duplica')
+  const asignar = sql.slice(sql.indexOf('function public.asignar_producto_ubicacion'), sql.indexOf('function public.quitar_producto_ubicacion'))
+  assert.match(asignar, /v_actor := public\._kikeadmin_ubicaciones\(\)/, 'la base exige KIKEADMIN')
+  assert.doesNotMatch(asignar, /update public\.productos|stock/)
 })

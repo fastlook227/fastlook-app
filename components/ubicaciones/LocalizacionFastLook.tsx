@@ -6,13 +6,14 @@ import ImagenProducto from '@/components/ImagenProducto'
 import ScannerCodigoBarras from '@/components/codigos-barras/ScannerCodigoBarras'
 import MapaFastLook from '@/components/mapa3d/MapaFastLook'
 import AdministrarUbicaciones from '@/components/ubicaciones/AdministrarUbicaciones'
+import AgregarProductosUbicacion from '@/components/ubicaciones/AgregarProductosUbicacion'
 import EtiquetasQR from '@/components/ubicaciones/EtiquetasQR'
 import LlegoMercancia from '@/components/ubicaciones/LlegoMercancia'
 import TareasUbicaciones from '@/components/ubicaciones/TareasUbicaciones'
 import { encabezadosUbicaciones, FotoUbicacion, RutaUbicacion, type OperarUbicaciones } from '@/components/ubicaciones/comun'
 import type { Producto } from '@/types'
 import type { AsignacionUbicacion, PanelUbicaciones, TipoReporteUbicacion } from '@/types/ubicaciones'
-import { buscarProductos, buscarUbicaciones, ETIQUETA_ROL, idUbicacionDeQr, indexarUbicaciones, textoConfirmacion, TIPOS_UBICACION } from '@/utils/ubicaciones'
+import { buscarProductos, buscarUbicaciones, destinosDesde, ETIQUETA_ROL, idUbicacionDeQr, indexarUbicaciones, textoConfirmacion, TIPOS_UBICACION } from '@/utils/ubicaciones'
 
 type Seccion = 'mapa' | 'buscar' | 'explorar' | 'mercancia' | 'tareas' | 'solicitudes' | 'etiquetas' | 'administrar'
 interface Props {
@@ -198,6 +199,7 @@ export default function LocalizacionFastLook({ productos, onAgregar, onIrAVenta,
         return <button key={u.id} type="button" className="fl-ubi-tarjeta" onClick={() => setNodo(u.id)}><FotoUbicacion ubicacion={u} /><span><b>{u.codigo}</b>{u.nombre}<small>{etiquetaTipo(u.tipo)}{sub ? ` · ${sub} dentro` : ''}{n ? ` · ${n} producto(s)` : ''}</small></span><ChevronRight aria-hidden /></button>
       })}</div>}
       {!actual && !hijos.length && <p className="fl-ubi-vacio">Todavía no hay ubicaciones registradas.</p>}
+      {actual && esAdmin && actual.activa && <AgregarProductosUbicacion key={actual.id} productos={productos} indice={indice} destinos={destinosDesde(indice, [actual.id])} destinoInicial={actual.id} operar={operar} />}
       {actual && <div className="fl-ubi-lista">
         <h3>Productos registrados aquí ({asignaciones.length})</h3>
         {!asignaciones.length && <p className="fl-ubi-vacio">Ningún producto registrado directamente en esta ubicación.</p>}
@@ -244,7 +246,7 @@ export default function LocalizacionFastLook({ productos, onAgregar, onIrAVenta,
       <textarea maxLength={1000} rows={3} placeholder="¿Qué encontraste? (opcional)" value={reporte.comentario} onChange={(e) => setReporte({ ...reporte, comentario: e.target.value })} />
       <div className="fl-ubi-acciones"><button type="button" className="primario" onClick={() => void enviarReporte()}>Enviar reporte</button><button type="button" onClick={() => setReporte(null)}>Cancelar</button></div>
     </div>}
-    {seccion === 'mapa' && <MapaFastLook panel={panel} indice={indice} productosPorId={productosPorId} operar={operar} enfocar={enfocar} onVerUbicacion={verUbicacion} onAgregar={agregar} />}
+    {seccion === 'mapa' && <MapaFastLook panel={panel} indice={indice} productos={productos} productosPorId={productosPorId} operar={operar} enfocar={enfocar} onVerUbicacion={verUbicacion} onAgregar={agregar} />}
     {cargando && !indice && seccion !== 'mapa' && <p className="fl-ubi-vacio">Cargando ubicaciones…</p>}
     {indice && seccion === 'buscar' && vistaBuscar()}
     {indice && seccion === 'explorar' && vistaExplorar()}

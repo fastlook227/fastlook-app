@@ -2,15 +2,18 @@
 
 import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Box, Crosshair, Footprints, Link2, Link2Off, Map as MapaIcono, MapPin, Plus, RefreshCw, ShoppingCart, X } from 'lucide-react'
+import { Activity, Box, Crosshair, Footprints, Gauge, Link2, Link2Off, Map as MapaIcono, MapPin, Plus, RefreshCw, ShoppingCart, X } from 'lucide-react'
 import PlanoMapa2D from '@/components/mapa3d/PlanoMapa2D'
 import type { SolicitudMapa } from '@/components/mapa3d/VisorMapa3D'
+import AgregarProductosUbicacion from '@/components/ubicaciones/AgregarProductosUbicacion'
+import EditarUbicacion from '@/components/ubicaciones/EditarUbicacion'
 import { encabezadosUbicaciones, FotoUbicacion, type OperarUbicaciones } from '@/components/ubicaciones/comun'
 import type { Producto } from '@/types'
-import type { PanelUbicaciones, TipoUbicacion, Ubicacion } from '@/types/ubicaciones'
-import { nombreMueble, RUTA_MAPA_3D, type DistribucionMapa, type MuebleSh3d } from '@/utils/mapa3d'
+import type { PanelUbicaciones, RolUbicacion, TipoUbicacion, Ubicacion } from '@/types/ubicaciones'
+import { esCodigoProvisional } from '@/utils/importadorSh3d'
+import { CALIDADES_MAPA, esCalidadMapa, esSeleccionable, nombreMueble, RUTA_MAPA_3D, type CalidadMapa, type DistribucionMapa, type MuebleSh3d } from '@/utils/mapa3d'
 import {
-  descendientes, ETIQUETA_ROL, marcadoresMapa, referenciaMapaDe, textoConfirmacion, textoRuta, TIPOS_UBICACION, ubicacionesDeObjeto, type IndiceUbicaciones,
+  descendientes, destinosDesde, ETIQUETA_ROL, marcadoresMapa, referenciaMapaDe, textoConfirmacion, textoRuta, TIPOS_UBICACION, ubicacionesDeObjeto, type IndiceUbicaciones,
 } from '@/utils/ubicaciones'
 
 const VisorMapa3D = dynamic(() => import('@/components/mapa3d/VisorMapa3D'), {
@@ -21,6 +24,7 @@ const VisorMapa3D = dynamic(() => import('@/components/mapa3d/VisorMapa3D'), {
 interface Props {
   panel: PanelUbicaciones | null
   indice: IndiceUbicaciones | null
+  productos: Producto[]
   productosPorId: Map<string, Producto>
   operar: OperarUbicaciones
   enfocar: { ubicacionId: string; n: number } | null
@@ -31,16 +35,21 @@ interface Props {
 const soportaWebGL = () => {
   try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')) } catch { return false }
 }
+// La calidad elegida se recuerda en este dispositivo (no en Supabase): cada equipo rinde distinto.
+const CLAVE_CALIDAD = 'fastlook-mapa-calidad'
+const calidadGuardada = (): CalidadMapa => { try { const v = localStorage.getItem(CLAVE_CALIDAD); return esCalidadMapa(v) ? v : 'auto' } catch { return 'auto' } }
 const memoriaBaja = () => typeof navigator !== 'undefined' && 'deviceMemory' in navigator && Number((navigator as Navigator & { deviceMemory?: number }).deviceMemory) <= 2
 
-export default function MapaFastLook({ panel, indice, productosPorId, operar, enfocar, onVerUbicacion, onAgregar }: Props) {
+export default function MapaFastLook({ panel, indice, productos, productosPorId, operar, enfocar, onVerUbicacion, onAgregar }: Props) {
   const [distribucion, setDistribucion] = useState<DistribucionMapa | null>(null)
   const [encabezados, setEncabezados] = useState<HeadersInit>({})
   const [errorCarga, setErrorCarga] = useState('')
   const [recarga, setRecarga] = useState(0)
   const [vista, setVista] = useState<'3d' | '2d'>(() => (typeof window === 'undefined' || !soportaWebGL() || memoriaBaja()) ? '2d' : '3d')
   const [avisoVista, setAvisoVista] = useState(() => typeof window !== 'undefined' && (!soportaWebGL() ? 'Este dispositivo no admite 3D; se muestra el plano.' : memoriaBaja() ? 'Teléfono con poca memoria: se muestra el plano. Puedes abrir el 3D.' : ''))
-  const [calidad] = useState<'alta' | 'baja'>(() => typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches ? 'baja' : 'alta')
+  const [calidad, setCalidad] = useState<CalidadMapa>(() => typeof window === 'undefined' ? 'auto' : calidadGuardada())
+  const [diagnostico, setDiagnostico] = useState(false)
+  const elegirCalidad = (c: CalidadMapa) => { setCalidad(c); try { localStorage.setItem(CLAVE_CALIDAD, c) } catch { /* modo privado: sólo esta sesión */ } }
   const [seleccion, setSeleccion] = useState<MuebleSh3d | null>(null)
   const [solicitud, setSolicitud] = useState<SolicitudMapa | null>(null)
   const [aviso, setAviso] = useState('')
@@ -93,17 +102,27 @@ export default function MapaFastLook({ panel, indice, productosPorId, operar, en
     setSeleccion(mueble)
   }, [colocarMarcador, indice, operar])
 
-  const vinculadas = useMemo(() => seleccion && indice ? ubicacionesDeObjeto(indice, seleccion.id).filter((u) => u.activa || esAdmin) : [], [seleccion, indice, esAdmin])
+  // Un objeto sin ubicación propia dentro de un grupo de Sweet Home 3D muestra la del grupo (p. ej. la vitrina dentro del grupo «V1 | Vitrina 1»).
+  const vinculadas = useMemo(() => {
+    if (!seleccion || !indice) return []
+    const propias = ubicacionesDeObjeto(indice, seleccion.id)
+    return (propias.length || !seleccion.grupo ? propias : ubicacionesDeObjeto(indice, seleccion.grupo)).filter((u) => u.activa || esAdmin)
+  }, [seleccion, indice, esAdmin])
   const libres = useMemo(() => indice ? [...indice.porId.values()].filter((u) => u.activa && !u.referencia_3d).sort((a, b) => textoRuta(indice, a.id).localeCompare(textoRuta(indice, b.id))) : [], [indice])
   const activas = useMemo(() => indice ? [...indice.porId.values()].filter((u) => u.activa).sort((a, b) => textoRuta(indice, a.id).localeCompare(textoRuta(indice, b.id))) : [], [indice])
 
-  const crearParaMueble = async () => {
-    if (!seleccion || !nueva) return
-    const r = await operar(`crear-mueble-${seleccion.id}`, { accion: 'guardar', id: null, version: null, datos: { codigo: nueva.codigo, nombre: nombreMueble(seleccion.nombre), tipo: nueva.tipo, padre_id: nueva.padre || null, instrucciones: null, observaciones: null, orden: 0 } })
+  /** Crea la ubicación del mueble seleccionado y la vincula a él en el mapa. Devuelve su id. */
+  const crearUbicacionMueble = async (codigo: string, tipo: TipoUbicacion = 'MUEBLE', padre: string | null = null) => {
+    if (!seleccion) return null
+    const r = await operar(`crear-mueble-${seleccion.id}`, { accion: 'guardar', id: null, version: null, datos: { codigo, nombre: nombreMueble(seleccion.nombre), tipo, padre_id: padre, instrucciones: null, observaciones: null, orden: 0 } })
     const id = r && typeof r.id === 'string' ? r.id : null
-    if (!id) return
-    if (await operar(`vincular-${id}`, { accion: 'vincular-3d', id, referencia: { version: 1, objeto_id: seleccion.id, objeto_nombre: seleccion.nombre } }, `${nueva.codigo} creada y vinculada a ${nombreMueble(seleccion.nombre)}.`)) setNueva(null)
+    if (!id) return null
+    return await operar(`vincular-${id}`, { accion: 'vincular-3d', id, referencia: { version: 1, objeto_id: seleccion.id, objeto_nombre: seleccion.nombre } }, `${codigo} creada y vinculada a ${nombreMueble(seleccion.nombre)}.`) ? id : null
   }
+  const crearParaMueble = async () => {
+    if (nueva && await crearUbicacionMueble(nueva.codigo, nueva.tipo, nueva.padre || null)) setNueva(null)
+  }
+  const [verTodos, setVerTodos] = useState<Set<string>>(new Set())
 
   const bloqueUbicacion = (u: Ubicacion) => {
     if (!indice) return null
@@ -114,17 +133,26 @@ export default function MapaFastLook({ panel, indice, productosPorId, operar, en
       <FotoUbicacion ubicacion={u} />
       <div>
         <strong>{u.codigo} · {u.nombre}{!u.activa && ' (inactiva)'}</strong>
+        {esCodigoProvisional(u.codigo) && <small className="fl-ubi-provisional">Código provisional{esAdmin ? ': asígnale nombre y código comercial con «Editar datos».' : ''}</small>}
+        {u.padre_id ? <small>Dentro de {indice.porId.get(u.padre_id)?.codigo} · {indice.porId.get(u.padre_id)?.nombre}</small> : u.tipo === 'COMPARTIMENTO' && <small>Ubicación independiente (sin mueble)</small>}
         {u.instrucciones && <p className="fl-ubi-instrucciones">{u.instrucciones}</p>}
+        {u.observaciones && <p className="fl-ubi-nota">{u.observaciones}</p>}
         {hijos.length > 0 && <div className="fl-ubi-chips">{hijos.map((h) => {
           const r = referenciaMapaDe(indice, h.id)
           return <button key={h.id} type="button" onClick={() => { setFocoUbicacion(h.id); if (r?.punto) setSolicitud({ tipo: 'enfocar', objetoId: r.objeto_id ?? null, punto: r.punto, n: Date.now() }) }}><MapPin /> {h.codigo}</button>
         })}</div>}
         <small>{asignaciones.length ? `${asignaciones.length} producto(s) registrados` : 'Sin productos registrados'}</small>
-        <ul className="fl-mapa-productos">{asignaciones.slice(0, 30).map((a) => { const p = productosPorId.get(a.producto_id); if (!p) return null
+        <ul className="fl-mapa-productos">{(verTodos.has(u.id) ? asignaciones : asignaciones.slice(0, 30)).map((a) => { const p = productosPorId.get(a.producto_id); if (!p) return null
           return <li key={a.id}><span><b>{p.nombre}</b><small>{indice.porId.get(a.ubicacion_id)?.codigo} · {ETIQUETA_ROL[a.rol]} · Registrado: {Number(p.stock) || 0} · {textoConfirmacion(a)}</small></span>
+            {esAdmin && <select aria-label={`Papel de ${p.nombre} en ${indice.porId.get(a.ubicacion_id)?.codigo}`} value={a.rol}
+              onChange={(e) => void operar(`asignar-${a.producto_id}-${a.ubicacion_id}`, { accion: 'asignar', productoId: a.producto_id, ubicacionId: a.ubicacion_id, rol: e.target.value as RolUbicacion, notas: a.notas ?? null }, `${p.nombre}: ${ETIQUETA_ROL[e.target.value as RolUbicacion].toLowerCase()}.`)}>
+              {(Object.keys(ETIQUETA_ROL) as RolUbicacion[]).map((r) => <option key={r} value={r}>{ETIQUETA_ROL[r]}</option>)}</select>}
+            {esAdmin && <button type="button" aria-label={`Quitar ${p.nombre} de ${indice.porId.get(a.ubicacion_id)?.codigo}`} onClick={() => { if (window.confirm(`¿Quitar ${p.nombre} de ${indice.porId.get(a.ubicacion_id)?.codigo}? El producto y su stock no cambian.`)) void operar(`quitar-${a.producto_id}-${a.ubicacion_id}`, { accion: 'quitar', productoId: a.producto_id, ubicacionId: a.ubicacion_id }, `${p.nombre} quitado de esta ubicación.`) }}><X /></button>}
             <button type="button" aria-label={`Agregar ${p.nombre} a la venta`} disabled={Number(p.stock) <= 0} onClick={() => onAgregar(p)}><ShoppingCart /></button></li> })}</ul>
+        {asignaciones.length > 30 && !verTodos.has(u.id) && <button type="button" onClick={() => setVerTodos((v) => new Set(v).add(u.id))}>Ver los {asignaciones.length} productos</button>}
         <div className="fl-ubi-acciones">
           <button type="button" onClick={() => onVerUbicacion(u.id)}>Abrir ubicación</button>
+          {esAdmin && <EditarUbicacion key={`${u.id}-${u.version}`} ubicacion={u} indice={indice} operar={operar} />}
           {esAdmin && <button type="button" onClick={() => void operar(`desvincular-${u.id}`, { accion: 'vincular-3d', id: u.id, referencia: null }, `${u.codigo} desvinculada del mapa.`)}><Link2Off /> Desvincular</button>}
         </div>
       </div>
@@ -139,6 +167,10 @@ export default function MapaFastLook({ panel, indice, productosPorId, operar, en
       <div className="fl-ubi-acciones">
         <button type="button" className={vista === '3d' ? 'primario' : ''} onClick={() => { setVista('3d'); setAvisoVista('') }} disabled={!soportaWebGL()}><Box /> 3D</button>
         <button type="button" className={vista === '2d' ? 'primario' : ''} onClick={() => setVista('2d')}><MapaIcono /> Plano</button>
+        {vista === '3d' && <label className="fl-mapa-calidad"><Gauge aria-hidden /><span>Calidad</span>
+          <select value={calidad} onChange={(e) => elegirCalidad(e.target.value as CalidadMapa)} aria-label="Calidad gráfica del 3D">
+            {CALIDADES_MAPA.map((c) => <option key={c.valor} value={c.valor}>{c.etiqueta}</option>)}</select></label>}
+        {vista === '3d' && esAdmin && <button type="button" aria-pressed={diagnostico} onClick={() => setDiagnostico((v) => !v)}><Activity /> Diagnóstico</button>}
       </div>
       <small>Modelo real: {distribucion.fuente} · {distribucion.muebles.filter((m) => m.tipo === 'MUEBLE').length} muebles · medidas en cm
         · Marco de puerta y TV: Emmanuel Puybaret / Sweet Home 3D, <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noreferrer">CC-BY 3.0</a></small>
@@ -150,20 +182,23 @@ export default function MapaFastLook({ panel, indice, productosPorId, operar, en
     <div className="fl-mapa-cuerpo">
       <div className="fl-mapa-escena">
         {vista === '3d'
-          ? <VisorMapa3D distribucion={distribucion} encabezados={encabezados} calidad={calidad} solicitud={solicitud} marcadores={marcadores} onSeleccion={(m, p) => void alSeleccionar(m, p)}
+          ? <VisorMapa3D distribucion={distribucion} encabezados={encabezados} calidad={calidad} diagnostico={esAdmin && diagnostico} solicitud={solicitud} marcadores={marcadores} onSeleccion={(m, p) => void alSeleccionar(m, p)}
               onFallo={(mensaje) => { setVista('2d'); setAvisoVista(`No se pudo mostrar el 3D (${mensaje}). Se muestra el plano.`) }} />
           : <PlanoMapa2D distribucion={distribucion} seleccionId={seleccion?.id ?? null} codigos={codigos} marcadores={marcadores} onSeleccion={(m) => setSeleccion(m)} />}
       </div>
       {seleccion && <aside className="fl-mapa-panel" aria-label="Mueble seleccionado">
-        <header><div><span className="fl-ubi-tipo">{seleccion.tipo === 'PUERTA' ? 'Puerta' : 'Mueble'}</span><h3>{nombreMueble(seleccion.nombre)}</h3>
+        <header><div><span className="fl-ubi-tipo">{seleccion.tipo === 'PUERTA' ? 'Puerta' : seleccion.tipo === 'VOLUMEN' ? 'Compartimento' : 'Mueble'}</span><h3>{nombreMueble(seleccion.nombre)}</h3>
           <small>{Math.round(seleccion.ancho)} × {Math.round(seleccion.profundo)} × {Math.round(seleccion.alto)} cm{seleccion.elevacion ? ` · a ${Math.round(seleccion.elevacion)} cm del piso` : ''}</small></div>
           <button type="button" aria-label="Cerrar" onClick={() => setSeleccion(null)}><X /></button></header>
-        {vista === '3d' && seleccion.tipo === 'MUEBLE' && <div className="fl-ubi-acciones">
+        {vista === '3d' && esSeleccionable(seleccion) && <div className="fl-ubi-acciones">
           <button type="button" onClick={() => setSolicitud({ tipo: 'enfocar', objetoId: seleccion.id, n: Date.now() })}><Crosshair /> Enfocar</button>
           <button type="button" onClick={() => setSolicitud({ tipo: 'caminar', objetoId: seleccion.id, n: Date.now() })}><Footprints /> Caminar aquí</button></div>}
         {vinculadas.map(bloqueUbicacion)}
-        {panel && !vinculadas.length && seleccion.tipo === 'MUEBLE' && <p className="fl-ubi-pendiente"><MapPin /> Este mueble todavía no tiene una ubicación registrada.</p>}
-        {esAdmin && seleccion.tipo === 'MUEBLE' && <div className="fl-mapa-admin">
+        {panel && !vinculadas.length && esSeleccionable(seleccion) && <p className="fl-ubi-pendiente"><MapPin /> Este mueble todavía no tiene una ubicación registrada.</p>}
+        {esAdmin && indice && esSeleccionable(seleccion) && <AgregarProductosUbicacion key={seleccion.id} productos={productos} indice={indice}
+          destinos={destinosDesde(indice, vinculadas.filter((u) => u.activa).map((u) => u.id))} destinoInicial={focoUbicacion} operar={operar}
+          crearRaiz={(codigo) => crearUbicacionMueble(codigo)} />}
+        {esAdmin && esSeleccionable(seleccion) && <div className="fl-mapa-admin">
           <strong>KIKEADMIN</strong>
           {nueva ? <div className="fl-ubi-form">
             <label>Código visible<input value={nueva.codigo} maxLength={30} autoCapitalize="characters" onChange={(e) => setNueva({ ...nueva, codigo: e.target.value.toUpperCase() })} placeholder="V1" /></label>

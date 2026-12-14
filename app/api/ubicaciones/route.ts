@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { ErrorAutenticacion, exigirKikeadminNomina, obtenerPerfilAutenticado } from '@/lib/auth/servidor'
 import { supabaseAnonKey, supabaseUrl } from '@/lib/supabase'
 import { obtenerSupabaseAdmin } from '@/lib/supabaseAdmin'
+import { ejecutarImportacion, PATRON_CODIGO_UBICACION } from '@/utils/importadorSh3d'
 import { BUCKET_FOTOS_UBICACIONES } from '@/utils/ubicaciones'
 import type { PanelUbicaciones, SolicitudBusqueda, TareasUbicaciones } from '@/types/ubicaciones'
 
@@ -77,6 +78,19 @@ const referencia3d = z.object({
   version: z.literal(1), objeto_id: z.string().min(1).max(100).optional(), objeto_nombre: z.string().max(120).optional(),
   punto: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]).optional(),
 }).strict().nullable()
+// Importación desde Sweet Home 3D: lo que KIKEADMIN confirmó en la vista previa, ya convertido en operaciones.
+const codigoUbicacion = z.string().regex(PATRON_CODIGO_UBICACION)
+const tipoUbicacion = z.enum(['ESTABLECIMIENTO', 'ZONA', 'MUEBLE', 'NIVEL', 'COMPARTIMENTO'])
+const destino = z.union([z.object({ id: uuid }).strict(), z.object({ ref: codigoUbicacion }).strict()])
+const objeto3d = z.object({ objeto_id: z.string().min(1).max(100), objeto_nombre: z.string().max(120) }).strict()
+const datosImportados = { codigo: codigoUbicacion, nombre: z.string().trim().min(1).max(120), tipo: tipoUbicacion, padre: destino.nullable() }
+const operacionImportacion = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('crear'), ref: codigoUbicacion, datos: z.object(datosImportados).strict(), objeto: objeto3d }).strict(),
+  z.object({ op: z.literal('editar'), id: uuid, version: z.number().int().min(1), datos: z.object({ ...datosImportados,
+    instrucciones: z.string().max(2000).nullable(), observaciones: z.string().max(2000).nullable(), orden: z.number().int().min(0).max(100000) }).strict() }).strict(),
+  z.object({ op: z.literal('vincular'), id: uuid, objeto: objeto3d }).strict(),
+  z.object({ op: z.literal('asignar'), productoId: uuid, ubicacion: destino, rol }).strict(),
+])
 const entrada = z.discriminatedUnion('accion', [
   // Cualquier trabajador activo
   z.object({ accion: z.literal('confirmar'), productoId: uuid, ubicacionId: uuid }),
@@ -105,6 +119,7 @@ const entrada = z.discriminatedUnion('accion', [
     prioridad: z.enum(['NORMAL', 'ALTA', 'URGENTE']), observaciones: textoOpcional(1000), requiere_evidencia: z.boolean(), para_todos: z.boolean(), destinatarios: z.array(uuid).max(100),
   }) }),
   z.object({ accion: z.literal('finalizar'), id: uuid, cancelar: z.boolean(), nota: textoOpcional(1000) }),
+  z.object({ accion: z.literal('importar'), operaciones: z.array(operacionImportacion).min(1).max(1000) }),
 ])
 
 export async function POST(request: Request) {
@@ -123,6 +138,13 @@ export async function POST(request: Request) {
     // La base de datos vuelve a exigir KIKEADMIN en cada RPC; esto sólo corta antes.
     await exigirKikeadminNomina(request)
     switch (d.accion) {
+      // Cada operación usa las mismas funciones de la base (que exigen KIKEADMIN y no duplican); se detiene en el primer error.
+      case 'importar': {
+        // Sin la Fase B (vincular con el mapa) se detiene ANTES de crear nada. La sonda no escribe: pide un id que no existe.
+        try { await ejecutarRpc(request, 'vincular_ubicacion_3d', { p_id: '00000000-0000-0000-0000-000000000000', p_referencia: null }) }
+        catch (error) { if (error instanceof SinInstalar) return Response.json({ ok: false, codigo: 'NO_INSTALADO', mensaje: 'Falta instalar en el servidor la Fase B de ubicaciones (vínculo con el mapa). No se aplicó nada.' }, { status: 503, headers: sinCache }) }
+        return responder(await ejecutarImportacion(d.operaciones, (nombre, parametros) => ejecutarRpc(request, nombre, parametros)))
+      }
       case 'guardar': return responder(await ejecutarRpc(request, 'guardar_ubicacion', { p_id: d.id, p_version: d.version, p_datos: d.datos }))
       case 'estado': return responder(await ejecutarRpc(request, 'cambiar_estado_ubicacion', { p_id: d.id, p_activa: d.activa }))
       case 'asignar': return responder(await ejecutarRpc(request, 'asignar_producto_ubicacion', { p_producto_id: d.productoId, p_ubicacion_id: d.ubicacionId, p_rol: d.rol, p_notas: d.notas ?? null }))

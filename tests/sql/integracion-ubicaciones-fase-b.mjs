@@ -1,9 +1,10 @@
 // FAST LOOK 3D · Fase B (fastlook_ubicaciones_fase_b.sql) sobre la Fase A, en PGlite. Ejecutar:
 //   PGLITE_PATH=<…/pglite/dist/index.js> node --test tests/sql/integracion-ubicaciones-fase-b.mjs
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import test from 'node:test'
+import '../resolver-ts.mjs'
 
 let PGlite = null
 try { ({ PGlite } = await import(process.env.PGLITE_PATH ? pathToFileURL(process.env.PGLITE_PATH).href : '@electric-sql/pglite')) } catch { /* se omite */ }
@@ -112,6 +113,180 @@ test('solicitud para todos: soltar la devuelve; cancelar; historial completo; ta
   for (const usuario of [KIKE, VEND]) await assert.rejects(como(usuario, () => q('select * from public.ubicaciones_solicitudes')), /permission denied/)
   await assert.rejects(rpc(null, 'public.contar_tareas_ubicaciones()'), /permission denied/)
   assert.deepEqual(await verificacion('consultas/verificacion_ubicaciones_fase_b.sql'), [])
+})
+
+test('importar Sweet Home 3D con las funciones reales: vincula lo existente, crea lo nuevo, repetir no duplica; vendedor rechazado; stock intacto', { skip: omitir }, async () => {
+  const { analizarHomeXml, planificarImportacion, operacionesElegidas, ejecutarImportacion } = await import('../../utils/importadorSh3d.ts')
+  const objetos = analizarHomeXml(`<home><pieceOfFurniture id='obj-e6' name='E6 | Estante 6' x='0' y='0' width='9' depth='9' height='9'/>
+    <pieceOfFurniture id='obj-e6-1' name='E6-1 | Seguros de cadena 428H' visible='false' description='productos: fl-01, FL-02' x='0' y='0' width='9' depth='9' height='9'/>
+    <pieceOfFurniture id='obj-m2' name='M2 | Redes de colores' x='0' y='0' width='9' depth='9' height='9'/>
+    <pieceOfFurniture id='obj-x' name='FastLook_Caja' x='0' y='0' width='9' depth='9' height='9'/></home>`)
+  const llamar = (usuario) => (nombre, p) => rpc(usuario, {
+    guardar_ubicacion: 'public.guardar_ubicacion($1,$2,$3::jsonb)', vincular_ubicacion_3d: 'public.vincular_ubicacion_3d($1,$2::jsonb)', asignar_producto_ubicacion: 'public.asignar_producto_ubicacion($1,$2,$3,$4)',
+  }[nombre], nombre === 'asignar_producto_ubicacion' ? [p.p_producto_id, p.p_ubicacion_id, p.p_rol, p.p_notas] : nombre === 'vincular_ubicacion_3d' ? [p.p_id, JSON.stringify(p.p_referencia)] : [p.p_id, p.p_version, JSON.stringify(p.p_datos)])
+  const planear = async () => {
+    const { ubicaciones, asignaciones } = await rpc(KIKE, 'public.obtener_panel_ubicaciones()')
+    return planificarImportacion({ objetos, ubicaciones, asignaciones, productos: await q('select id, codigo, nombre, archivado from public.productos'), publicado: null })
+  }
+  const antes = await productos(), totalAntes = (await uno('select count(*)::int n from public.ubicaciones')).n
+  const plan = await planear()
+  const ops = operacionesElegidas(plan, new Set(plan.cambios.filter((c) => c.marcado).map((c) => c.clave))).ops
+  assert.deepEqual(plan.cambios.map((c) => c.tipo).sort(), ['asignar', 'asignar', 'crear', 'crear', 'vincular'], 'E6 existe (vincular); E6-1 y M2 nuevas; FL-01 y FL-02 por código exacto')
+  assert.match((await ejecutarImportacion(ops, llamar(VEND))).error, /KIKEADMIN|autoriz/i, 'un vendedor no puede importar')
+  assert.equal((await uno('select count(*)::int n from public.ubicaciones')).n, totalAntes)
+  const r = await ejecutarImportacion(ops, llamar(KIKE))
+  assert.equal(r.error, null); assert.equal(r.creadas, 2)
+  const { ubicaciones } = await rpc(VEND, 'public.obtener_panel_ubicaciones()')
+  const e61 = ubicaciones.find((x) => x.codigo === 'E6-1')
+  assert.equal(e61.padre_id, ubi); assert.equal(e61.tipo, 'COMPARTIMENTO'); assert.equal(e61.referencia_3d.objeto_id, 'obj-e6-1')
+  assert.equal(ubicaciones.find((x) => x.id === ubi).referencia_3d.objeto_id, 'obj-e6')
+  assert.equal((await planear()).cambios.length, 0, 'importar otra vez no propone nada')
+  assert.equal((await uno('select count(*)::int n from public.ubicaciones')).n, totalAntes + 2)
+  assert.deepEqual(await productos(), antes, 'ni precio, ni costo, ni stock cambian')
+})
+
+test('cajas FL_COMPARTIMENTO con las funciones reales: código provisional aceptado, renombrar, reimportar y recuperar tras cortar/pegar', { skip: omitir }, async () => {
+  const { analizarHomeXml, planificarImportacion, operacionesElegidas, operacionesCompartimentos, ejecutarImportacion } = await import('../../utils/importadorSh3d.ts')
+  const llamar = (usuario) => (nombre, p) => rpc(usuario, {
+    guardar_ubicacion: 'public.guardar_ubicacion($1,$2,$3::jsonb)', vincular_ubicacion_3d: 'public.vincular_ubicacion_3d($1,$2::jsonb)', asignar_producto_ubicacion: 'public.asignar_producto_ubicacion($1,$2,$3,$4)',
+  }[nombre], nombre === 'asignar_producto_ubicacion' ? [p.p_producto_id, p.p_ubicacion_id, p.p_rol, p.p_notas] : nombre === 'vincular_ubicacion_3d' ? [p.p_id, JSON.stringify(p.p_referencia)] : [p.p_id, p.p_version, JSON.stringify(p.p_datos)])
+  const caja = (id, y) => `<pieceOfFurniture id='${id}' name='FL_COMPARTIMENTO' x='300' y='${y}' elevation='40' width='60' depth='40' height='30'/>`
+  const modelo = (cajas) => analizarHomeXml(`<home><pieceOfFurniture id='vit-9' name='FastLook_Vitrina_9' x='300' y='300' width='80' depth='300' height='120'/>${cajas}</home>`)
+  const aplicar = async (objetos, decisiones = {}, publicado = null) => {
+    const { ubicaciones, asignaciones } = await rpc(KIKE, 'public.obtener_panel_ubicaciones()')
+    const plan = planificarImportacion({ objetos, ubicaciones, asignaciones, productos: [], publicado })
+    const generales = operacionesElegidas(plan, new Set(plan.cambios.filter((c) => c.marcado).map((c) => c.clave))).ops
+    const ops = [...generales, ...operacionesCompartimentos(plan, decisiones, generales).ops]
+    return { plan, ops, r: ops.length ? await ejecutarImportacion(ops, llamar(KIKE)) : null }
+  }
+  const antes = await productos()
+  const m1 = modelo(caja('c-1', 220) + caja('c-2', 380))
+  const { r } = await aplicar(m1)
+  assert.equal(r.error, null); assert.equal(r.creadas, 3, 'vitrina (M-) + 2 cajas en una sola operación')
+  const panelDe = async () => (await rpc(VEND, 'public.obtener_panel_ubicaciones()')).ubicaciones
+  const c1 = (await panelDe()).find((x) => x.referencia_3d?.objeto_id === 'c-1')
+  assert.match(c1.codigo, /^C-[0-9A-F]{8}$/); assert.equal(c1.nombre, 'Compartimento sin nombre'); assert.equal(c1.tipo, 'COMPARTIMENTO')
+  // KIKEADMIN le da identidad comercial; el vendedor no puede.
+  await assert.rejects(rpc(VEND, 'public.guardar_ubicacion($1,$2,$3::jsonb)', [c1.id, c1.version, JSON.stringify({ codigo: 'X', nombre: 'X', tipo: 'COMPARTIMENTO' })]), /SOLO_KIKEADMIN/)
+  await rpc(KIKE, 'public.guardar_ubicacion($1,$2,$3::jsonb)', [c1.id, c1.version, JSON.stringify({ codigo: 'FILTROS', nombre: 'Filtros de aceite', tipo: 'COMPARTIMENTO', padre_id: c1.padre_id, instrucciones: 'Repisa de arriba', observaciones: 'Revisar los lunes' })])
+  await rpc(KIKE, "public.asignar_producto_ubicacion($1,$2,'PRINCIPAL',null)", [P2, c1.id])
+  assert.equal((await aplicar(m1)).ops.length, 0, 'reimportar: nada que hacer; nombre y notas intactos')
+  // Cortar/pegar c-1 → otro id. Sin confirmar no pasa nada; al confirmar recupera FILTROS con su producto.
+  const m2 = modelo(caja('c-1-pegada', 222) + caja('c-2', 380))
+  const sinConfirmar = await aplicar(m2, {}, { muebles: m1 })
+  assert.equal(sinConfirmar.ops.length, 0)
+  const { r: r2 } = await aplicar(m2, { 'c-1-pegada': { identidad: c1.id } }, { muebles: m1 })
+  assert.equal(r2.error, null)
+  const despues = (await panelDe()).find((x) => x.id === c1.id)
+  assert.equal(despues.codigo, 'FILTROS'); assert.equal(despues.observaciones, 'Revisar los lunes'); assert.equal(despues.referencia_3d.objeto_id, 'c-1-pegada')
+  assert.ok((await rpc(VEND, 'public.obtener_panel_ubicaciones()')).asignaciones.some((a) => a.ubicacion_id === c1.id && a.producto_id === P2))
+  assert.deepEqual(await productos(), antes, 'ni precio, ni costo, ni stock cambian')
+})
+
+test('modelo REAL (fastlookmodel1.sh3d): todas las cajas de V1 en una sola importación, renombrar, reimportar sin cambios y nada se borra', { skip: omitir }, async () => {
+  const { leerSh3d, planificarImportacion, operacionesElegidas, operacionesCompartimentos, ejecutarImportacion, lotesImportacion, resolverReferencias, NOMBRE_COMPARTIMENTO } = await import('../../utils/importadorSh3d.ts')
+  // Respaldo local del modelo con sólo V1 (no se publica): sin él, esta prueba no aplica.
+  const respaldo = new URL('../../mapa-fastlook/fastlookmodel1.sh3d', import.meta.url)
+  if (!existsSync(respaldo)) return
+  const objetos = await leerSh3d(new Uint8Array(readFileSync(respaldo)))
+  const cajas = objetos.filter((o) => o.nombre === NOMBRE_COMPARTIMENTO)
+  if (!cajas.length) return
+  const llamar = (usuario) => (nombre, p) => rpc(usuario, {
+    guardar_ubicacion: 'public.guardar_ubicacion($1,$2,$3::jsonb)', vincular_ubicacion_3d: 'public.vincular_ubicacion_3d($1,$2::jsonb)', asignar_producto_ubicacion: 'public.asignar_producto_ubicacion($1,$2,$3,$4)',
+  }[nombre], nombre === 'asignar_producto_ubicacion' ? [p.p_producto_id, p.p_ubicacion_id, p.p_rol, p.p_notas] : nombre === 'vincular_ubicacion_3d' ? [p.p_id, JSON.stringify(p.p_referencia)] : [p.p_id, p.p_version, JSON.stringify(p.p_datos)])
+  const planear = async (objs = objetos) => {
+    const { ubicaciones, asignaciones } = await rpc(KIKE, 'public.obtener_panel_ubicaciones()')
+    const plan = planificarImportacion({ objetos: objs, ubicaciones, asignaciones, productos: [], publicado: null })
+    const generales = operacionesElegidas(plan, new Set(plan.cambios.filter((c) => c.marcado).map((c) => c.clave))).ops
+    const cajasOps = operacionesCompartimentos(plan, {}, generales)
+    return { plan, ops: [...generales, ...cajasOps.ops], omitidos: cajasOps.omitidos }
+  }
+  // Como el navegador: lotes con los ids ya creados.
+  const aplicar = async (ops, usuario = KIKE) => { const ids = {}; let ultimo = null
+    for (const lote of lotesImportacion(ops)) { ultimo = await ejecutarImportacion(resolverReferencias(lote, ids), llamar(usuario)); Object.assign(ids, ultimo.ids); if (ultimo.error) break }
+    return ultimo }
+  const antes = await productos(), totalAntes = (await uno('select count(*)::int n from public.ubicaciones')).n
+  const { plan, ops, omitidos } = await planear()
+  assert.equal(plan.compartimentos.length, cajas.length); assert.deepEqual(omitidos, [], 'ninguna elección pendiente')
+  const vitrinas = new Set(plan.compartimentos.map((c) => c.sugerido.mueble)); assert.equal(vitrinas.size, 1, 'todas en el mismo mueble')
+  assert.match((await aplicar(ops, VEND)).error, /KIKEADMIN/); assert.equal((await uno('select count(*)::int n from public.ubicaciones')).n, totalAntes, 'el vendedor no crea nada')
+  const r = await aplicar(ops)
+  assert.equal(r.error, null)
+  const panel = await rpc(VEND, 'public.obtener_panel_ubicaciones()')
+  const idsCajas = new Set(cajas.map((c) => c.id))
+  const comp = panel.ubicaciones.filter((u) => u.tipo === 'COMPARTIMENTO' && idsCajas.has(u.referencia_3d?.objeto_id))
+  assert.ok(comp.every((u) => /^C-[0-9A-F]{8}$/.test(u.codigo) && u.nombre === 'Compartimento sin nombre'))
+  assert.equal(comp.length, cajas.length)
+  assert.equal(new Set(comp.map((u) => u.padre_id)).size, 1)
+  const vitrina = panel.ubicaciones.find((u) => u.id === comp[0].padre_id)
+  assert.equal(vitrina.tipo, 'MUEBLE'); assert.equal(vitrina.referencia_3d.objeto_id, [...vitrinas][0])
+  assert.deepEqual(new Set(comp.map((u) => u.referencia_3d.objeto_id)), new Set(cajas.map((c) => c.id)), 'cada caja vinculada a su id interno')
+  // Nombre comercial y producto a una; reimportar el mismo modelo no cambia nada.
+  const una = comp[0]
+  await rpc(KIKE, 'public.guardar_ubicacion($1,$2,$3::jsonb)', [una.id, una.version, JSON.stringify({ codigo: 'V1-BUJIAS', nombre: 'Bujías', tipo: 'COMPARTIMENTO', padre_id: una.padre_id, instrucciones: 'Nivel de arriba', observaciones: 'Prueba' })])
+  await rpc(KIKE, "public.asignar_producto_ubicacion($1,$2,'PRINCIPAL',null)", [P1, una.id])
+  assert.equal((await planear()).ops.length, 0)
+  // Si la caja desaparece del modelo: se reporta y no se borra nada.
+  const sinUna = await planear(objetos.filter((o) => o.id !== una.referencia_3d.objeto_id))
+  assert.ok(sinUna.plan.desaparecidas.some((x) => x.codigo === 'V1-BUJIAS')); assert.equal(sinUna.ops.length, 0)
+  assert.equal((await uno('select count(*)::int n from public.ubicaciones')).n, totalAntes + cajas.length + 1)
+  assert.ok((await rpc(VEND, 'public.obtener_panel_ubicaciones()')).asignaciones.some((a) => a.ubicacion_id === una.id && a.producto_id === P1))
+  assert.deepEqual(await productos(), antes, 'ni precio, ni costo, ni stock cambian')
+})
+
+test('establecimiento COMPLETO (fastlookmodel1COMPARTIMIENTOS.sh3d) después de V1: una importación en lotes, V1 intacto, sueltas = ubicaciones independientes, reimportar = 0', { skip: omitir }, async () => {
+  const archivo = new URL('../../mapa-fastlook/fastlookmodel1COMPARTIMIENTOS.sh3d', import.meta.url)
+  if (!existsSync(archivo)) return
+  const { leerSh3d, planificarImportacion, operacionesElegidas, operacionesCompartimentos, ejecutarImportacion, lotesImportacion, resolverReferencias, NOMBRE_COMPARTIMENTO } = await import('../../utils/importadorSh3d.ts')
+  const objetos = await leerSh3d(new Uint8Array(readFileSync(archivo)))
+  const cajas = objetos.filter((o) => o.nombre === NOMBRE_COMPARTIMENTO)
+  const llamar = (nombre, p) => rpc(KIKE, {
+    guardar_ubicacion: 'public.guardar_ubicacion($1,$2,$3::jsonb)', vincular_ubicacion_3d: 'public.vincular_ubicacion_3d($1,$2::jsonb)', asignar_producto_ubicacion: 'public.asignar_producto_ubicacion($1,$2,$3,$4)',
+  }[nombre], nombre === 'asignar_producto_ubicacion' ? [p.p_producto_id, p.p_ubicacion_id, p.p_rol, p.p_notas] : nombre === 'vincular_ubicacion_3d' ? [p.p_id, JSON.stringify(p.p_referencia)] : [p.p_id, p.p_version, JSON.stringify(p.p_datos)])
+  const planear = async (decidir) => {
+    const { ubicaciones, asignaciones } = await rpc(KIKE, 'public.obtener_panel_ubicaciones()')
+    const plan = planificarImportacion({ objetos, ubicaciones, asignaciones, productos: [], publicado: null })
+    const generales = operacionesElegidas(plan, new Set(plan.cambios.filter((c) => c.marcado).map((c) => c.clave))).ops
+    const r = operacionesCompartimentos(plan, decidir ? decidir(plan) : {}, generales)
+    return { plan, ops: [...generales, ...r.ops], omitidos: r.omitidos }
+  }
+  const antes = await productos(), panelAntes = await rpc(KIKE, 'public.obtener_panel_ubicaciones()')
+  const v1Antes = panelAntes.ubicaciones.filter((u) => u.tipo === 'COMPARTIMENTO' && u.referencia_3d?.objeto_id && cajas.some((c) => c.id === u.referencia_3d.objeto_id))
+  // Sin decidir nada: las cajas fuera de todo mueble entran como ubicaciones independientes (sin padre); ninguna queda pendiente.
+  const { plan, ops, omitidos } = await planear()
+  assert.deepEqual(omitidos, [])
+  const independientes = plan.compartimentos.filter((c) => c.sugerido.mueble === null)
+  assert.equal(independientes.length, 28)
+  const refs = ops.filter((o) => o.referencia?.objeto_id).map((o) => o.referencia.objeto_id)
+  assert.equal(refs.length, new Set(refs).size, 'ningún objeto se vincula dos veces')
+  const aplicar = async (lista, maxLotes = Infinity) => { const ids = {}; let n = 0
+    for (const lote of lotesImportacion(lista)) { if (n++ >= maxLotes) break; const r = await ejecutarImportacion(resolverReferencias(lote, ids), llamar); assert.equal(r.error, null); Object.assign(ids, r.ids) } }
+  // Se corta a la mitad (red, pestaña cerrada): lo aplicado queda; volver a importar planea sólo lo que falta y no duplica.
+  await aplicar(ops, 4)
+  const resto = await planear()
+  assert.deepEqual(resto.omitidos, []); assert.ok(resto.ops.length > 0 && resto.ops.length < ops.length, `faltan ${resto.ops.length} de ${ops.length}`)
+  await aplicar(resto.ops)
+  const vinculados = (await rpc(KIKE, 'public.obtener_panel_ubicaciones()')).ubicaciones.filter((u) => u.activa && u.referencia_3d?.objeto_id).map((u) => u.referencia_3d.objeto_id)
+  assert.equal(vinculados.length, new Set(vinculados).size, 'ningún objeto del mapa quedó con dos ubicaciones')
+  assert.equal((await planear()).ops.length, 0, 'tras reanudar no queda nada pendiente')
+  const panel = await rpc(KIKE, 'public.obtener_panel_ubicaciones()')
+  const porObjeto = new Map(panel.ubicaciones.filter((u) => u.referencia_3d?.objeto_id).map((u) => [u.referencia_3d.objeto_id, u]))
+  assert.ok(cajas.every((c) => porObjeto.get(c.id)?.tipo === 'COMPARTIMENTO'), 'las 127 cajas registradas')
+  for (const u of v1Antes) { const ahora = porObjeto.get(u.referencia_3d.objeto_id); assert.equal(ahora.id, u.id); assert.equal(ahora.codigo, u.codigo); assert.equal(ahora.nombre, u.nombre) }
+  for (const c of plan.compartimentos) { const padre = panel.ubicaciones.find((u) => u.id === porObjeto.get(c.objetoId).padre_id)
+    assert.equal(padre?.referencia_3d?.objeto_id ?? null, c.sugerido.mueble, `padre de ${c.objetoId}`) }
+  // Una independiente se edita igual que un compartimento (nombre, código, instrucciones, observaciones, producto) y sigue sin padre al reimportar.
+  const ind = porObjeto.get(independientes[0].objetoId); assert.equal(ind.padre_id, null)
+  await rpc(KIKE, 'public.guardar_ubicacion($1,$2,$3::jsonb)', [ind.id, ind.version, JSON.stringify({ codigo: 'PISO-LLANTAS', nombre: 'Llantas en el piso', tipo: 'COMPARTIMENTO', padre_id: null, instrucciones: 'Junto a la puerta', observaciones: 'Prueba' })])
+  await rpc(KIKE, "public.asignar_producto_ubicacion($1,$2,'PRINCIPAL',null)", [P2, ind.id])
+  assert.ok(panel.asignaciones.some((a) => a.producto_id === P1), 'los productos ya asignados siguen')
+  assert.equal(panel.ubicaciones.length >= panelAntes.ubicaciones.length, true, 'nada se borra')
+  assert.equal((await planear()).ops.length, 0, 'reimportar el mismo modelo no cambia nada')
+  const despues = (await rpc(VEND, 'public.obtener_panel_ubicaciones()'))
+  const indDespues = despues.ubicaciones.find((u) => u.id === ind.id)
+  assert.equal(indDespues.codigo, 'PISO-LLANTAS'); assert.equal(indDespues.padre_id, null); assert.equal(indDespues.instrucciones, 'Junto a la puerta')
+  assert.ok(despues.asignaciones.some((a) => a.ubicacion_id === ind.id && a.producto_id === P2), 'el vendedor la consulta con su producto')
+  assert.deepEqual(await productos(), antes, 'ni precio, ni costo, ni stock cambian')
 })
 
 test('borrar un producto (Eliminar definitivamente en Cascos) sigue funcionando con ubicación, solicitud y reporte', { skip: omitir }, async () => {

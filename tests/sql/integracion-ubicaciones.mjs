@@ -103,6 +103,20 @@ test('asignaciones: varias por producto, varios productos por ubicación, una so
   assert.deepEqual(await productos(), antes, 'ni precio, ni costo, ni stock, ni la columna ubicacion cambian')
 })
 
+test('registro rápido: compartimento nuevo y varios productos seguidos; repetir no duplica; stock intacto', { skip: omitir }, async () => {
+  // Lo que hace «Agregar producto» del mapa: guardar_ubicacion (si falta) y luego asignar uno tras otro.
+  const antes = await productos()
+  const rapido = (await guardar(KIKE, null, null, { codigo: 'V1-B1', nombre: 'V1-B1', tipo: 'COMPARTIMENTO', padre_id: ids.v1 })).id
+  await asignar(KIKE, P1, rapido, 'SECUNDARIA')
+  await asignar(KIKE, P2, rapido, 'PRINCIPAL')
+  await asignar(KIKE, P2, rapido, 'PRINCIPAL')   // doble toque o reintento
+  const aqui = (await panel(KIKE)).asignaciones.filter((a) => a.ubicacion_id === rapido)
+  assert.deepEqual(aqui.map((a) => [a.producto_id, a.rol]).sort(), [[P1, 'SECUNDARIA'], [P2, 'PRINCIPAL']].sort(), 'uno por producto')
+  await assert.rejects(guardar(VEND, null, null, { codigo: 'V1-B2', nombre: 'x', tipo: 'COMPARTIMENTO', padre_id: ids.v1 }), /SOLO_KIKEADMIN/)
+  assert.deepEqual(await productos(), antes, 'ni precio, ni costo, ni stock cambian')
+  for (const p of [P1, P2]) await rpc(KIKE, 'public.quitar_producto_ubicacion($1,$2)', [p, rapido])
+})
+
 test('vendedor confirma y reporta; no duplica reportes; KIKEADMIN resuelve; stock intacto', { skip: omitir }, async () => {
   const antes = await productos()
   const conf = await rpc(VEND, 'public.confirmar_producto_ubicacion($1,$2)', [P1, ids.z7])
