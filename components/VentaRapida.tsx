@@ -9,6 +9,7 @@ import { obtenerProductosFrecuentes, obtenerUltimosProductosVendidos } from '@/u
 import { motivoProductoNoVendible } from '@/utils/ventasPendientes'
 import FiltrosProductos from '@/components/FiltrosProductos'
 import TarjetaProducto from '@/components/TarjetaProducto'
+import AccionesUbicacionProducto from '@/components/ubicaciones/AccionesUbicacionProducto'
 import TarjetaProductoPersonalizado from '@/components/TarjetaProductoPersonalizado'
 import CargarMasProductos from '@/components/CargarMasProductos'
 import useListaProgresiva from '@/hooks/useListaProgresiva'
@@ -61,12 +62,12 @@ export default function VentaRapida(props: Props) {
       {!hayExploracion && ultimos.length > 0 && <CarruselProductos titulo="Últimos vendidos" productos={ultimos} onAgregar={agregar} limitarStock={props.limitarStock} procesando={props.procesando} mostrarPersonalizado={props.esAdmin && frecuentes.length === 0} onAbrirPersonalizado={props.onAbrirPersonalizado} />}
       {!hayExploracion && frecuentes.length === 0 && ultimos.length === 0 && props.esAdmin && <section className="fl-quick-products"><h3>Productos</h3><div><TarjetaProductoPersonalizado onSeleccionar={props.onAbrirPersonalizado} /></div></section>}
 
-      {hayExploracion && <section className="fl-quick-results"><header><h3>Resultados</h3><span>{props.resultados.length}</span></header><div className="fl-product-grid">{props.esAdmin && <TarjetaProductoPersonalizado onSeleccionar={props.onAbrirPersonalizado} />}{listaResultados.visibles.map((producto) => <TarjetaProducto key={producto.id} producto={producto} mostrarCodigo accion="Agregar" disabled={motivoProductoNoVendible(producto, props.limitarStock) !== null || props.procesando} onSeleccionar={agregar} />)}</div>{props.resultados.length > 0 ? <CargarMasProductos visibles={listaResultados.visibles.length} total={listaResultados.total} onCargarMas={listaResultados.cargarMas} /> : <div className="fl-quick-empty"><strong>No encontramos productos {props.resultadosProveedores ? 'del inventario ' : ''}para: “{props.busqueda}”</strong><button type="button" onClick={() => props.onBusqueda('')}>Limpiar búsqueda</button></div>}</section>}
+      {hayExploracion && <section className="fl-quick-results"><header><h3>Resultados</h3><span>{props.resultados.length}</span></header><div className="fl-product-grid">{props.esAdmin && <TarjetaProductoPersonalizado onSeleccionar={props.onAbrirPersonalizado} />}{listaResultados.visibles.map((producto) => <TarjetaProducto key={producto.id} producto={producto} mostrarCodigo accion="Agregar" disabled={motivoProductoNoVendible(producto, props.limitarStock) !== null || props.procesando} onSeleccionar={agregar}><AccionesUbicacionProducto producto={producto} /></TarjetaProducto>)}</div>{props.resultados.length > 0 ? <CargarMasProductos visibles={listaResultados.visibles.length} total={listaResultados.total} onCargarMas={listaResultados.cargarMas} /> : <div className="fl-quick-empty"><strong>No encontramos productos {props.resultadosProveedores ? 'del inventario ' : ''}para: “{props.busqueda}”</strong><button type="button" onClick={() => props.onBusqueda('')}>Limpiar búsqueda</button></div>}</section>}
       {hayExploracion && props.resultadosProveedores}
     </div>
   </div>
 }
 
 function CarruselProductos({ titulo, productos, onAgregar, limitarStock, procesando, mostrarPersonalizado, onAbrirPersonalizado }: { titulo: string; productos: readonly Producto[]; onAgregar: (producto: Producto) => void; limitarStock: boolean; procesando: boolean; mostrarPersonalizado: boolean; onAbrirPersonalizado: () => void }) {
-  return <section className="fl-quick-products"><h3>{titulo}</h3><div>{mostrarPersonalizado && <TarjetaProductoPersonalizado onSeleccionar={onAbrirPersonalizado} />}{productos.map((producto) => <TarjetaProducto key={producto.id} producto={producto} disabled={motivoProductoNoVendible(producto, limitarStock) !== null || procesando} onSeleccionar={onAgregar} />)}</div></section>
+  return <section className="fl-quick-products"><h3>{titulo}</h3><div>{mostrarPersonalizado && <TarjetaProductoPersonalizado onSeleccionar={onAbrirPersonalizado} />}{productos.map((producto) => <TarjetaProducto key={producto.id} producto={producto} disabled={motivoProductoNoVendible(producto, limitarStock) !== null || procesando} onSeleccionar={onAgregar}><AccionesUbicacionProducto producto={producto} /></TarjetaProducto>)}</div></section>
 }

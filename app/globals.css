@@ -1825,6 +1825,12 @@ body:has(.fl-asig) .fl-global-cart{visibility:hidden}
 .fl-asig-escena{height:48vh;min-height:320px}
 .fl-asig-minimapa{position:relative;height:280px;overflow:hidden;background:#f4f5f7;border:1px solid var(--fl-gray-300);border-radius:12px}.fl-asig-minimapa.solo{height:56vh;min-height:360px}
 .fl-asig-vista{position:absolute;top:8px;right:8px;display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:8px 12px;color:#fff;background:rgba(15,15,15,.85);border:0;border-radius:10px;font:inherit;font-weight:800;cursor:pointer}.fl-asig-vista svg{width:18px;height:18px}
+/* Ventas: «¿Dónde está?» (rojo, todos) y «Asignar lugar» (azul, Admin) en la tarjeta; «¿Dónde está?» lista principal y secundarias sobre el mapa. */
+.fl-ubi-venta{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:0 6px;white-space:nowrap;width:100%;min-height:40px;padding:6px 10px;color:#fff;border:0;border-radius:10px;font:inherit;font-size:.85rem;font-weight:800;cursor:pointer}
+.fl-ubi-venta svg{flex:none;width:17px;height:17px}.fl-ubi-venta small{font-weight:700;opacity:.9}.fl-ubi-venta.ver{background:var(--fl-red)}.fl-ubi-venta.asignar{background:#1f5fbf}
+/* La tarjeta recorta lo que pasa del alto del botón principal (min-height:100%): con botón de ubicación, éste queda abajo y «Ver detalles» sigue oculto como hasta ahora. */
+.fl-product-card:has(.fl-ubi-venta) button.fl-product-card-select{min-height:0}.fl-product-card:has(.fl-ubi-venta) .fl-product-card-details-button{display:none}
+.fl-ubi-foco-producto{display:grid;gap:8px;padding:10px 12px;background:#fff;border:2px solid var(--fl-red);border-radius:12px}.fl-ubi-foco-producto>.fl-ubi-acciones{justify-self:start}.fl-ubi-foco-producto .fl-ubi-chips button{text-align:left;border-radius:12px}.fl-ubi-foco-producto .fl-ubi-chips svg{flex:none}
 .fl-asig-panel{display:grid;gap:8px;padding:12px;background:#fff;border:1px solid var(--fl-gray-300);border-radius:14px}.fl-asig-panel h3,.fl-asig-panel h4{margin:0}
 .fl-asig-datos{display:grid;gap:6px;margin:0}.fl-asig-datos>div{display:grid;grid-template-columns:110px minmax(0,1fr);gap:6px}.fl-asig-datos dt{color:var(--fl-gray-700);font-weight:800}.fl-asig-datos dd{margin:0}
 @media(max-width:900px){.fl-asig-cuerpo{grid-template-columns:minmax(0,1fr)}.fl-asig-mapas{position:static}.fl-mapa-escena.fl-asig-escena{height:36vh;min-height:230px}.fl-asig-minimapa{height:220px}.fl-asig-minimapa.solo{height:42vh;min-height:260px}

@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { z } from 'zod'
-import { ErrorAutenticacion, exigirKikeadminNomina, obtenerPerfilAutenticado } from '@/lib/auth/servidor'
+import { ErrorAutenticacion, exigirAdministrador, exigirKikeadminNomina, obtenerPerfilAutenticado } from '@/lib/auth/servidor'
 import { supabaseAnonKey, supabaseUrl } from '@/lib/supabase'
 import { obtenerSupabaseAdmin } from '@/lib/supabaseAdmin'
 import { ejecutarImportacion, PATRON_CODIGO_UBICACION } from '@/utils/importadorSh3d'
@@ -42,7 +42,7 @@ async function firmar(rutas: (string | null | undefined)[]): Promise<Map<string,
 
 export async function GET(request: Request) {
   try {
-    await obtenerPerfilAutenticado(request)
+    const perfil = await obtenerPerfilAutenticado(request)
     const vista = new URL(request.url).searchParams.get('vista')
     if (vista === 'historial') {
       await exigirKikeadminNomina(request)
@@ -63,6 +63,8 @@ export async function GET(request: Request) {
     const panel = await ejecutarRpc(request, 'obtener_panel_ubicaciones') as PanelUbicaciones
     const firmadas = await firmar(panel.ubicaciones.flatMap((u) => [u.foto_ruta, u.miniatura_ruta]))
     panel.fotos_disponibles = firmadas !== null
+    // Sólo decide si se muestra «Asignar lugar»; asignar_lugar_producto vuelve a exigir Admin en la base.
+    panel.puede_asignar = perfil.rol === 'Admin'
     for (const u of panel.ubicaciones) {
       if (u.foto_ruta) u.foto_url = firmadas?.get(u.foto_ruta)
       if (u.miniatura_ruta) u.miniatura_url = firmadas?.get(u.miniatura_ruta)
@@ -98,6 +100,8 @@ const entrada = z.discriminatedUnion('accion', [
   z.object({ accion: z.literal('reportar'), productoId: uuid.nullable(), ubicacionId: uuid.nullable(),
     tipo: z.enum(['UBICACION_INCORRECTA', 'NO_LOCALIZADO', 'OTRO', 'ESPACIO_LLENO', 'PRODUCTO_NUEVO', 'NECESITO_AYUDA']), comentario: textoOpcional(1000) }),
   z.object({ accion: z.literal('aceptar'), id: uuid }),
+  // Admin (incluye KIKEADMIN): sólo la primera ubicación de un producto, en un compartimento activo
+  z.object({ accion: z.literal('asignar-lugar'), productoId: uuid, ubicacionId: uuid }),
   z.object({ accion: z.literal('liberar'), id: uuid }),
   z.object({ accion: z.literal('responder'), id: uuid, respuesta: z.enum(['ENCONTRADO', 'PARCIAL', 'SIN_EXISTENCIA', 'NO_LOCALIZADO', 'UBICACION_INCORRECTA', 'NECESITO_AYUDA']),
     comentario: textoOpcional(1000), cantidad: z.number().int().min(0).max(100000).nullable().optional(), ubicacionId: uuid.nullable().optional() }),
@@ -135,6 +139,11 @@ export async function POST(request: Request) {
     if (d.accion === 'aceptar') return responder(await ejecutarRpc(request, 'aceptar_solicitud_busqueda', { p_id: d.id }))
     if (d.accion === 'liberar') return responder(await ejecutarRpc(request, 'liberar_solicitud_busqueda', { p_id: d.id }))
     if (d.accion === 'responder') return responder(await ejecutarRpc(request, 'responder_solicitud_busqueda', { p_id: d.id, p_respuesta: d.respuesta, p_comentario: d.comentario ?? null, p_cantidad: d.cantidad ?? null, p_ubicacion_id: d.ubicacionId ?? null }))
+    if (d.accion === 'asignar-lugar') {
+      await exigirAdministrador(request)
+      try { return responder(await ejecutarRpc(request, 'asignar_lugar_producto', { p_producto_id: d.productoId, p_ubicacion_id: d.ubicacionId })) }
+      catch (error) { if (error instanceof SinInstalar) return Response.json({ ok: false, codigo: 'NO_INSTALADO', mensaje: 'Falta instalar en el servidor «Asignar lugar» (fastlook_ubicaciones_asignar_admin.sql). No se guardó nada.' }, { status: 503, headers: sinCache }); throw error }
+    }
     // La base de datos vuelve a exigir KIKEADMIN en cada RPC; esto sólo corta antes.
     await exigirKikeadminNomina(request)
     switch (d.accion) {

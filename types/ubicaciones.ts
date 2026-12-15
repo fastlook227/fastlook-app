@@ -52,6 +52,8 @@ export interface PanelUbicaciones {
   alias: { producto_id: string; palabras: string }[]
   reportes: ReporteUbicacion[]
   fotos_disponibles?: boolean
+  /** Admin (incluye KIKEADMIN): ve «Asignar lugar». Lo calcula la API; la base vuelve a exigirlo. */
+  puede_asignar?: boolean
 }
 
 export interface CambioUbicacion {

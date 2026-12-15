@@ -19,6 +19,8 @@ interface Props {
   productoInicial?: Producto | null
   abiertoInicial?: boolean
   onProducto?: (producto: Producto | null) => void
+  /** Admin: sólo crea la PRIMERA ubicación de un producto (accion «asignar-lugar»); nunca cambia papeles ni reemplaza principales. */
+  soloCrear?: boolean
   operar: OperarUbicaciones
 }
 
@@ -27,7 +29,7 @@ interface Props {
  * Las ubicaciones no se crean aquí: vienen de «Importar Sweet Home 3D».
  * Sólo asocia productos que ya existen a una ubicación (RPC asignar, que no duplica): no crea productos ni toca stock, precios o costos.
  */
-export default function AgregarProductosUbicacion({ productos, indice, destinos, destinoInicial, destinoFijo, productoInicial, abiertoInicial, onProducto, operar }: Props) {
+export default function AgregarProductosUbicacion({ productos, indice, destinos, destinoInicial, destinoFijo, productoInicial, abiertoInicial, onProducto, soloCrear, operar }: Props) {
   const [abierto, setAbierto] = useState(!!abiertoInicial)
   const [elegido, setDestino] = useState<string>(() => destinoInicial && destinos.some((d) => d.id === destinoInicial) ? destinoInicial : destinos[0]?.id ?? '')
   const destino = destinoFijo ?? elegido
@@ -53,10 +55,13 @@ export default function AgregarProductosUbicacion({ productos, indice, destinos,
   const guardar = async () => {
     if (!producto || !destinoValido) return
     const codigo = codigoDe(destino)
-    const r = await operar(`asignar-${producto.id}-${destino}`, { accion: 'asignar', productoId: producto.id, ubicacionId: destino, rol, notas: null },
-      `${producto.nombre} guardado en ${codigo}. El inventario no cambia.`)
+    const r = soloCrear
+      ? await operar(`asignar-${producto.id}-${destino}`, { accion: 'asignar-lugar', productoId: producto.id, ubicacionId: destino }, `${producto.nombre} guardado en ${codigo}. El inventario no cambia.`)
+      : await operar(`asignar-${producto.id}-${destino}`, { accion: 'asignar', productoId: producto.id, ubicacionId: destino, rol, notas: null },
+        `${producto.nombre} guardado en ${codigo}. El inventario no cambia.`)
     if (!r) return
-    setGuardados((g) => [{ clave: `${producto.id}-${destino}-${Date.now()}`, texto: `${producto.nombre} → ${codigo} (${ETIQUETA_ROL[rol]})` }, ...g].slice(0, 20))
+    const papel = soloCrear && (r.rol === 'PRINCIPAL' || r.rol === 'SECUNDARIA') ? r.rol : rol
+    setGuardados((g) => [{ clave: `${producto.id}-${destino}-${Date.now()}`, texto: `${producto.nombre} → ${codigo} (${ETIQUETA_ROL[papel]})` }, ...g].slice(0, 20))
     reiniciar()
   }
 
@@ -64,6 +69,8 @@ export default function AgregarProductosUbicacion({ productos, indice, destinos,
 
   const yaAqui = producto ? (indice.porProducto.get(producto.id) || []).find((a) => a.ubicacion_id === destino) : undefined
   const principalOtra = producto ? (indice.porProducto.get(producto.id) || []).find((a) => a.rol === 'PRINCIPAL' && a.ubicacion_id !== destino) : undefined
+  // «Sólo crear»: un producto que ya tiene alguna ubicación activa no se toca aquí (lo cambia KIKEADMIN). La base lo vuelve a exigir.
+  const yaUbicado = soloCrear && producto ? (indice.porProducto.get(producto.id) || []).find((a) => indice.porId.get(a.ubicacion_id)?.activa) : undefined
 
   return <section className="fl-ubi-agregar" aria-label="Agregar productos a la ubicación">
     <header><strong>Agregar producto</strong><button type="button" aria-label="Cerrar" onClick={() => setAbierto(false)}><X /></button></header>
@@ -90,13 +97,16 @@ export default function AgregarProductosUbicacion({ productos, indice, destinos,
         })}</ul>
       </> : <div className="fl-ubi-agregar-elegido">
         <div><b>{producto.nombre}</b><small><code>{producto.codigo}</code></small></div>
+        {soloCrear ? (yaUbicado
+          ? <p className="fl-ubi-error" role="alert">Este producto ya tiene ubicación ({codigoDe(yaUbicado.ubicacion_id)}). Sólo KIKEADMIN puede cambiarla.</p>
+          : <p className="fl-ubi-nota">Se guardará como su ubicación principal.</p>) : <>
         <fieldset><legend>Papel en {codigoDe(destino)}</legend>
           {(['PRINCIPAL', 'SECUNDARIA', 'ALMACEN'] as RolUbicacion[]).map((r) => <label key={r}><input type="radio" name="rol-agregar" checked={rol === r} onChange={() => setRol(r)} /> {ETIQUETA_ROL[r]}</label>)}
         </fieldset>
         {rol === 'PRINCIPAL' && principalOtra && <p className="fl-ubi-nota">Su principal actual es {codigoDe(principalOtra.ubicacion_id)}: pasará a secundaria.</p>}
-        {yaAqui && <p className="fl-ubi-nota">Ya está registrado aquí como {ETIQUETA_ROL[yaAqui.rol].toLowerCase()}. Guardar sólo cambia su papel; no se duplica.</p>}
+        {yaAqui && <p className="fl-ubi-nota">Ya está registrado aquí como {ETIQUETA_ROL[yaAqui.rol].toLowerCase()}. Guardar sólo cambia su papel; no se duplica.</p>}</>}
         <div className="fl-ubi-acciones">
-          <button type="button" className="primario" disabled={!destinoValido || (!!yaAqui && yaAqui.rol === rol)} onClick={() => void guardar()}><CheckCircle2 /> Asignar «{producto.nombre}» a {codigoDe(destino)}</button>
+          <button type="button" className="primario" disabled={!destinoValido || (soloCrear ? !!yaUbicado : !!yaAqui && yaAqui.rol === rol)} onClick={() => void guardar()}><CheckCircle2 /> Asignar «{producto.nombre}» a {codigoDe(destino)}</button>
           <button type="button" onClick={reiniciar}>Elegir otro</button>
         </div>
       </div>}

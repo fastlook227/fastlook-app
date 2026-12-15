@@ -73,6 +73,7 @@ import { accionDeTecla, accionDeUrl, atajoPermitido, destinoCobro, type AccionAt
 import CheckIn from '@/components/checkin/CheckInNomina'
 import PreparacionCajasTianguis from '@/components/tianguis/PreparacionCajasTianguis'
 import LocalizacionFastLook from '@/components/ubicaciones/LocalizacionFastLook'
+import AccionesUbicacionProducto, { EVENTO_UBICAR_PRODUCTO, type SolicitudUbicarProducto } from '@/components/ubicaciones/AccionesUbicacionProducto'
 import { ubicacionDeUrl } from '@/utils/ubicaciones'
 import EntregasProximas from '@/components/entregas/EntregasProximas'
 import ScannerCodigoBarras, { type FeedbackScanner } from '@/components/codigos-barras/ScannerCodigoBarras'
@@ -193,6 +194,13 @@ export default function Home() {
   const [avisosEntregas, setAvisosEntregas] = useState(0)
   const [avisosUbicaciones, setAvisosUbicaciones] = useState(0)
   const [ubicacionQr, setUbicacionQr] = useState<{ id: string; n: number } | null>(null)
+  const [ubicarProducto, setUbicarProducto] = useState<(SolicitudUbicarProducto & { n: number }) | null>(null)
+  // Botones «¿Dónde está?» / «Asignar lugar» de las tarjetas de venta: sólo cambian de pestaña; la venta y el carrito quedan igual.
+  useEffect(() => {
+    const alPedir = (evento: Event) => { const detalle = (evento as CustomEvent<SolicitudUbicarProducto>).detail; setUbicarProducto({ ...detalle, n: Date.now() }); setTab('ubicaciones') }
+    window.addEventListener(EVENTO_UBICAR_PRODUCTO, alPedir)
+    return () => window.removeEventListener(EVENTO_UBICAR_PRODUCTO, alPedir)
+  }, [])
   const [abrirTareasUbicaciones, setAbrirTareasUbicaciones] = useState(false)
   const [revisionVentaVoz, setRevisionVentaVoz] = useState(0)
 
@@ -2012,7 +2020,7 @@ const abrirWhatsAppCliente = (cliente: Cliente) => {
 
     <h3>Productos</h3>
 
-    <div className="fl-product-grid">{usuarioRol === 'Admin' && <TarjetaProductoPersonalizado onSeleccionar={() => setTab('productos-personalizados')} />}{listaVenta.visibles.map((p) => <TarjetaProducto key={p.id} producto={p} accion="Añadir al ticket" disabled={procesandoCarritoActivo || motivoProductoNoVendible(p, !VENTA_FLEXIBLE) !== null} onSeleccionar={(producto) => { agregarAlCarrito(producto) }} />)}</div>
+    <div className="fl-product-grid">{usuarioRol === 'Admin' && <TarjetaProductoPersonalizado onSeleccionar={() => setTab('productos-personalizados')} />}{listaVenta.visibles.map((p) => <TarjetaProducto key={p.id} producto={p} accion="Añadir al ticket" disabled={procesandoCarritoActivo || motivoProductoNoVendible(p, !VENTA_FLEXIBLE) !== null} onSeleccionar={(producto) => { agregarAlCarrito(producto) }}><AccionesUbicacionProducto producto={p} /></TarjetaProducto>)}</div>
     <CargarMasProductos visibles={listaVenta.visibles.length} total={listaVenta.total} onCargarMas={listaVenta.cargarMas} />
     {resultadosProveedoresVenta}
 
@@ -2289,7 +2297,7 @@ const abrirWhatsAppCliente = (cliente: Cliente) => {
         {tab === 'dashboard' && <Dashboard />}
         {tab === 'check-in' && <CheckIn />}
         {tab === 'cajas-tianguis' && <PreparacionCajasTianguis />}
-        {tab === 'ubicaciones' && <LocalizacionFastLook productos={productos} onAgregar={(producto) => agregarAlCarrito(producto, false)} onIrAVenta={() => setTab('venta')} ubicacionInicial={ubicacionQr} abrirTareas={abrirTareasUbicaciones} onTareasAbiertas={() => setAbrirTareasUbicaciones(false)} />}
+        {tab === 'ubicaciones' && <LocalizacionFastLook productos={productos} onAgregar={(producto) => agregarAlCarrito(producto, false)} onIrAVenta={() => setTab('venta')} ubicacionInicial={ubicacionQr} solicitudProducto={ubicarProducto} abrirTareas={abrirTareasUbicaciones} onTareasAbiertas={() => setAbrirTareasUbicaciones(false)} />}
         {tab === 'entregas-proximas' && <EntregasProximas />}
         {tab === 'usuarios' && <GestionUsuarios />}
         {tab === 'productos-personalizados' && usuarioRol === 'Admin' && <CalculadorasPersonalizadas onAgregar={agregarPersonalizado} />}

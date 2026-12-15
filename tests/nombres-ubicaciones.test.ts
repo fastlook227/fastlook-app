@@ -168,7 +168,7 @@ test('interfaz «Asignar productos»: flechas sin dar la vuelta, enfoque 3D, nad
   assert.match(admin, /productoInicial=\{producto\}/); assert.match(admin, /accion: 'alias'/)
   // El TIENE_PRODUCTOS de «Desactivar» no se arrastra a otra vista (la validación de la base sigue).
   assert.match(admin, /const cambiarVista = \(v: Vista\) => \{ setVista\(v\); onError\(''\) \}/); assert.ok(!/onClick=\{\(\) => setVista\(/.test(admin))
-  assert.match(loc, /onClick=\{\(\) => \{ setSeccion\(id\); setError\(''\) \}\}/)
+  assert.match(loc, /onClick=\{\(\) => \{ setSeccion\(id\); setError\(''\); setProductoFoco\(null\) \}\}/)
   assert.match(fuente('fastlook_ubicaciones.sql'), /TIENE_PRODUCTOS: Mueve o quita primero los productos/)
   assert.match(css, /\.fl-asig-cuerpo\{display:grid;grid-template-columns:minmax\(0,1fr\) 380px/)
   assert.match(css, /\.fl-asig-nav\{position:sticky;top:var\(--fl-header-height\)/)

@@ -10,7 +10,7 @@ import type { Producto } from '@/types'
 import type { CambioUbicacion, PanelUbicaciones, TipoUbicacion, Ubicacion } from '@/types/ubicaciones'
 import { crearVariantesImagenProducto } from '@/utils/imagenes'
 import { cuentaProvisionales } from '@/utils/nombresUbicaciones'
-import { descendientes, ETIQUETA_ROL, productosSinUbicacion, textoRuta, TIPOS_UBICACION, ubicacionesVacias, type IndiceUbicaciones } from '@/utils/ubicaciones'
+import { descendientes, ETIQUETA_ROL, normalizarBusqueda, productosSinUbicacion, textoRuta, TIPOS_UBICACION, ubicacionesVacias, type IndiceUbicaciones } from '@/utils/ubicaciones'
 
 type Vista = 'ubicaciones' | 'importar' | 'nombres' | 'asignar' | 'pendientes' | 'reportes' | 'historial'
 interface Props {
@@ -31,6 +31,7 @@ export default function AdministrarUbicaciones({ panel, indice, productos, produ
   const [vista, setVista] = useState<Vista>('ubicaciones')
   const [form, setForm] = useState<Formulario | null>(null)
   const [seleccion, setSeleccion] = useState<string>('')
+  const [filtro, setFiltro] = useState('')
   const [producto, setProducto] = useState<Producto | null>(null)
   const [alias, setAlias] = useState('')
   const [mover, setMover] = useState<Record<string, string>>({})
@@ -45,6 +46,14 @@ export default function AdministrarUbicaciones({ panel, indice, productos, produ
     recorrer(null, 0)
     return filas
   }, [indice])
+  // Buscador de «Ubicaciones»: todas las palabras, en código, nombre, mueble padre, instrucciones u observaciones. Sólo filtra la vista.
+  const filas = useMemo(() => {
+    const palabras = normalizarBusqueda(filtro).split(' ').filter(Boolean)
+    if (!palabras.length) return arbol
+    return arbol.filter(({ u }) => { const padre = u.padre_id ? indice.porId.get(u.padre_id) : undefined
+      const texto = normalizarBusqueda([u.codigo, u.nombre, padre?.codigo, padre?.nombre, u.instrucciones, u.observaciones].join(' '))
+      return palabras.every((p) => texto.includes(p)) }).map(({ u }) => ({ u, nivel: 0 }))
+  }, [arbol, filtro, indice])
   const sinUbicacion = useMemo(() => productosSinUbicacion(productos, indice), [productos, indice])
   const vacias = useMemo(() => ubicacionesVacias(indice), [indice])
   const seleccionada = seleccion ? indice.porId.get(seleccion) : undefined
@@ -101,7 +110,10 @@ export default function AdministrarUbicaciones({ panel, indice, productos, produ
     <p className="fl-ubi-nota">Las ubicaciones se crean con «Importar Sweet Home 3D» (cada caja FL_COMPARTIMENTO del modelo). Aquí se corrigen las existentes.</p>
     {formulario}
     {!arbol.length && <p className="fl-ubi-vacio">Aún no hay ubicaciones. Impórtalas desde «Importar Sweet Home 3D».</p>}
-    <div className="fl-ubi-arbol">{arbol.map(({ u, nivel }) => {
+    {arbol.length > 0 && <label className="fl-ubi-buscador"><input type="search" value={filtro} onChange={(e) => setFiltro(e.target.value)} aria-label="Buscar ubicación"
+      placeholder="Buscar por código, nombre, mueble, instrucciones u observaciones" /></label>}
+    {filtro.trim() && <p className="fl-ubi-nota" role="status">{filas.length} de {arbol.length} ubicaciones coinciden ({filas.filter(({ u }) => !u.activa).length} inactivas).</p>}
+    <div className="fl-ubi-arbol">{filas.map(({ u, nivel }) => {
       const n = indice.porUbicacion.get(u.id)?.length || 0
       return <div key={u.id} className={`fl-ubi-nodo-admin${u.activa ? '' : ' inactiva'}${seleccion === u.id ? ' elegido' : ''}`} style={{ paddingLeft: `${0.5 + Math.min(nivel, 6) * 1}rem` }}>
         <button type="button" className="fl-ubi-nodo-nombre" onClick={() => setSeleccion(seleccion === u.id ? '' : u.id)}><FotoUbicacion ubicacion={u} /><span><b>{u.codigo}</b> {u.nombre}<small>{TIPOS_UBICACION.find((t) => t.valor === u.tipo)?.etiqueta}{n ? ` · ${n} producto(s)` : ''}{u.activa ? '' : ' · INACTIVA'}</small></span></button>

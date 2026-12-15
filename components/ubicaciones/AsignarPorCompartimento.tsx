@@ -30,13 +30,15 @@ interface Props {
   /** Llega preseleccionado desde «Pendientes» o «Reportes → Corregir». */
   productoInicial: Producto | null
   onProducto: (producto: Producto | null) => void
+  /** Admin desde ventas: sólo la primera ubicación del producto (asignar_lugar_producto). */
+  soloCrear?: boolean
 }
 
 /**
  * «Asignar productos» por compartimento (sólo KIKEADMIN): recorrido físico con flechas, selector y minimapa sincronizados con el 3D.
  * Navegar sólo cambia el destino del formulario: nada se guarda hasta pulsar «Asignar <producto> a <código>».
  */
-export default function AsignarPorCompartimento({ panel, indice, productos, productosPorId, operar, productoInicial, onProducto }: Props) {
+export default function AsignarPorCompartimento({ panel, indice, productos, productosPorId, operar, productoInicial, onProducto, soloCrear }: Props) {
   const [distribucion, setDistribucion] = useState<DistribucionMapa | null>(null)
   const [encabezados, setEncabezados] = useState<HeadersInit>({})
   const [errorCarga, setErrorCarga] = useState('')
@@ -152,7 +154,7 @@ export default function AsignarPorCompartimento({ panel, indice, productos, prod
           {asignados.length ? <ul className="fl-mapa-productos">{asignados.map((a) => { const p = productosPorId.get(a.producto_id)
             return <li key={a.id}><span><b>{p?.nombre || 'Producto no cargado'}</b><small>{p?.codigo} · {ETIQUETA_ROL[a.rol]}</small></span></li> })}</ul>
             : <p className="fl-ubi-vacio">Vacío.</p>}
-          <AgregarProductosUbicacion productos={productos} indice={indice} destinos={[u!]} destinoFijo={u!.id} productoInicial={productoInicial} abiertoInicial onProducto={onProducto} operar={operar} />
+          <AgregarProductosUbicacion productos={productos} indice={indice} destinos={[u!]} destinoFijo={u!.id} productoInicial={productoInicial} abiertoInicial onProducto={onProducto} soloCrear={soloCrear} operar={operar} />
         </aside>
       </div>
     </>}

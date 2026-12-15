@@ -66,6 +66,29 @@ Sólo cambia el código si es provisional y el nombre si sigue siendo el automá
 
 **Mensaje «Mueve o quita primero los productos de esta ubicación»:** lo genera la base (`cambiar_estado_ubicacion`, TIENE_PRODUCTOS) al pulsar «Desactivar» en una ubicación con productos. La validación se mantiene; el aviso ya no se queda en pantalla al cambiar de pestaña o de vista.
 
+**Buscar en Administrar → Ubicaciones:** filtra por código, nombre, mueble, instrucciones y observaciones (todas las palabras deben coincidir) y muestra «N de M ubicaciones coinciden».
+
+**Permisos por rol:**
+
+| Rol | Puede |
+|---|---|
+| Vendedor | Consultar ubicaciones y «¿Dónde está?». |
+| Admin | Lo anterior y «Asignar lugar»: la primera ubicación de un producto, sólo en un compartimento activo. |
+| KIKEADMIN | Todo lo anterior. Además edita, mueve, elimina y desactiva ubicaciones, organiza nombres y administra el mapa 3D. |
+
+**Botones en las tarjetas de venta (no tocan la venta ni el carrito):**
+
+- Rojo «¿Dónde está?» (todos): aparece si el producto tiene una ubicación activa. Abre el mapa 3D en la principal; los chips de arriba muestran las secundarias.
+- Azul «Asignar lugar» (Admin y KIKEADMIN): aparece si el producto no tiene ninguna ubicación válida. Abre el formulario visual con el producto preseleccionado y sólo crea la asignación (`accion: 'asignar-lugar'`, RPC `asignar_lugar_producto`). Al guardar, el botón azul se cambia por el rojo.
+
+**Instalación de «Asignar lugar»** (requiere Fase A y Fase B):
+
+1. `consultas/preflight_ubicaciones_asignar_admin.sql`: solo lectura, todo debe salir `ok = true`.
+2. `fastlook_ubicaciones_asignar_admin.sql`: atómico y repetible. Crea `_admin_ubicaciones()` y `asignar_lugar_producto(...)`; no toca tablas ni datos.
+3. `consultas/verificacion_ubicaciones_asignar_admin.sql`: todo debe salir `ok = true`.
+
+Sin instalar, el API responde `NO_INSTALADO` y no guarda nada. Reversión: `fastlook_ubicaciones_asignar_admin_rollback.sql`, que borra sólo las dos funciones y conserva las asignaciones ya hechas.
+
 ## Fase B — operaciones (SQL listo, sin instalar)
 
 `fastlook_ubicaciones_fase_b.sql` (requiere la Fase A): vínculo 3D, «Llegó mercancía» (`registrar_acomodo`, no cambia existencias), nuevos tipos de reporte y solicitudes de búsqueda (una persona por tarea, evidencia, revisión de KIKEADMIN). Sin instalar, la app muestra el mapa y la búsqueda y avisa que lo demás no está disponible.

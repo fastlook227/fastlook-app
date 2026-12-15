@@ -155,7 +155,7 @@ test('etiquetas: dirección oficial fija; el API sólo llama RPC instaladas por 
   assert.ok(U.origenValidoParaEtiquetas(U.ORIGEN_OFICIAL_FASTLOOK))
   assert.equal(U.urlEtiquetaUbicacion(U.ORIGEN_OFICIAL_FASTLOOK, ID), `https://fastlook-app.vercel.app/?ubicacion=${ID}`)
   assert.match(fuente('components/ubicaciones/EtiquetasQR.tsx'), /NEXT_PUBLIC_FASTLOOK_URL\?\.trim\(\) \|\| ORIGEN_OFICIAL_FASTLOOK/)
-  const sql = fuente('fastlook_ubicaciones.sql') + fuente('fastlook_ubicaciones_fase_b.sql')
+  const sql = fuente('fastlook_ubicaciones.sql') + fuente('fastlook_ubicaciones_fase_b.sql') + fuente('fastlook_ubicaciones_asignar_admin.sql')
   const instaladas = new Set([...sql.matchAll(/create or replace function public\.(\w+)/g)].map((m) => m[1]))
   const llamadas = ['app/api/ubicaciones/route.ts', 'app/api/ubicaciones/fotos/route.ts'].flatMap((r) => [...fuente(r).matchAll(/(?:ejecutarRpc\(request, |\.rpc\()'(\w+)'/g)].map((m) => m[1]))
   assert.ok(llamadas.length >= 20, `RPC encontradas: ${llamadas.length}`)
@@ -172,7 +172,7 @@ test('registro rápido: destinos del mueble, papel sugerido y sólo asignar prod
   assert.equal(U.rolSugerido(indice, '01', 'Z7'), 'SECUNDARIA', 'tiene principal en otro lado: no se la quita sin querer')
   const ui = fuente('components/ubicaciones/AgregarProductosUbicacion.tsx')
   // Una sola operación: asignar (upsert por ubicación+producto, no duplica). Ya no crea ubicaciones: vienen de «Importar Sweet Home 3D».
-  assert.deepEqual([...ui.matchAll(/accion: '([a-z-]+)'/g)].map((m) => m[1]), ['asignar'])
+  assert.deepEqual([...ui.matchAll(/accion: '([a-z-]+)'/g)].map((m) => m[1]), ['asignar-lugar', 'asignar'], 'Admin sólo crea; KIKEADMIN asigna')
   assert.doesNotMatch(ui, /\b(stock|precio|costo)\s*:|accion: 'acomodar'/)
   assert.match(fuente('components/mapa3d/MapaFastLook.tsx'), /esAdmin && indice && esSeleccionable\(seleccion\) && vinculadas\.some\(\(u\) => u\.activa\) && <AgregarProductosUbicacion/)
   const sql = fuente('fastlook_ubicaciones.sql')

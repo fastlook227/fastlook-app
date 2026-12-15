@@ -1,21 +1,23 @@
 'use client'
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Box, CheckCircle2, ClipboardList, Flag, ListTodo, Map as MapaIcono, MapPin, PackageSearch, QrCode, RefreshCw, ScanLine, Search, Settings2, ShoppingCart, Truck } from 'lucide-react'
+import { AlertTriangle, Box, CheckCircle2, ClipboardList, Flag, ListTodo, Map as MapaIcono, MapPin, MapPinPlus, PackageSearch, QrCode, RefreshCw, ScanLine, Search, Settings2, ShoppingCart, Truck } from 'lucide-react'
 import ImagenProducto from '@/components/ImagenProducto'
 import ScannerCodigoBarras from '@/components/codigos-barras/ScannerCodigoBarras'
 import MapaFastLook from '@/components/mapa3d/MapaFastLook'
+import { publicarPanelUbicaciones, type SolicitudUbicarProducto } from '@/components/ubicaciones/AccionesUbicacionProducto'
 import AdministrarUbicaciones from '@/components/ubicaciones/AdministrarUbicaciones'
+import AsignarPorCompartimento from '@/components/ubicaciones/AsignarPorCompartimento'
 import EtiquetasQR from '@/components/ubicaciones/EtiquetasQR'
 import LlegoMercancia from '@/components/ubicaciones/LlegoMercancia'
 import TareasUbicaciones from '@/components/ubicaciones/TareasUbicaciones'
 import { encabezadosUbicaciones, FotoUbicacion, RutaUbicacion, type OperarUbicaciones } from '@/components/ubicaciones/comun'
 import type { Producto } from '@/types'
 import type { AsignacionUbicacion, PanelUbicaciones, TipoReporteUbicacion } from '@/types/ubicaciones'
-import { buscarProductos, buscarUbicaciones, ETIQUETA_ROL, idUbicacionDeQr, indexarUbicaciones, textoConfirmacion } from '@/utils/ubicaciones'
+import { buscarProductos, buscarUbicaciones, ETIQUETA_ROL, idUbicacionDeQr, indexarUbicaciones, textoConfirmacion, ubicacionesActivasDe } from '@/utils/ubicaciones'
 
 // El mapa 3D es la vista de las ubicaciones físicas (ya no hay «Explorar»): todo «ver ubicación» lleva al mapa.
-type Seccion = 'mapa' | 'buscar' | 'mercancia' | 'tareas' | 'solicitudes' | 'etiquetas' | 'administrar'
+type Seccion = 'mapa' | 'buscar' | 'mercancia' | 'tareas' | 'solicitudes' | 'etiquetas' | 'asignar' | 'administrar'
 interface Props {
   productos: Producto[]
   onAgregar: (producto: Producto) => { ok: boolean; mensaje: string }
@@ -25,6 +27,8 @@ interface Props {
   /** La campana pidió abrir «Mis tareas». */
   abrirTareas?: boolean
   onTareasAbiertas?: () => void
+  /** Botones de venta: «¿Dónde está?» (ver) o «Asignar lugar» (asignar) de un producto; `n` cambia en cada pulsación. */
+  solicitudProducto?: (SolicitudUbicarProducto & { n: number }) | null
 }
 
 const mensajeRespuesta = async (response: Response) => {
@@ -36,7 +40,7 @@ const moneda = (valor: number) => Number(valor || 0).toLocaleString('es-MX', { s
 const TEXTO_REPORTE: Partial<Record<TipoReporteUbicacion, string>> = { UBICACION_INCORRECTA: 'Ubicación incorrecta', NO_LOCALIZADO: 'Producto no localizado', ESPACIO_LLENO: 'Ya no cabe', NECESITO_AYUDA: 'Necesito ayuda', OTRO: 'Otro problema' }
 const PANEL_VACIO: PanelUbicaciones = { es_kikeadmin: false, ubicaciones: [], asignaciones: [], alias: [], reportes: [] }
 
-export default function LocalizacionFastLook({ productos, onAgregar, onIrAVenta, ubicacionInicial, abrirTareas, onTareasAbiertas }: Props) {
+export default function LocalizacionFastLook({ productos, onAgregar, onIrAVenta, ubicacionInicial, abrirTareas, onTareasAbiertas, solicitudProducto }: Props) {
   const [panel, setPanel] = useState<PanelUbicaciones | null>(null)
   const [sinInstalar, setSinInstalar] = useState(false)
   const [cargando, setCargando] = useState(true)
@@ -46,6 +50,10 @@ export default function LocalizacionFastLook({ productos, onAgregar, onIrAVenta,
   const [consulta, setConsulta] = useState('')
   const [enfocar, setEnfocar] = useState<{ ubicacionId: string; n: number } | null>(null)
   const [escanerQr, setEscanerQr] = useState(false)
+  // Producto pedido desde ventas: en el mapa se listan sus ubicaciones (principal y secundarias) para cambiar entre ellas.
+  const [productoFoco, setProductoFoco] = useState<string | null>(null)
+  const [productoAsignar, setProductoAsignar] = useState<Producto | null>(null)
+  const [asignarN, setAsignarN] = useState(0)
   const [reporte, setReporte] = useState<{ productoId: string | null; ubicacionId: string | null; tipo: TipoReporteUbicacion; comentario: string } | null>(null)
   const [procesando, setProcesando] = useState<Set<string>>(new Set())
   const operaciones = useRef(new Set<string>())
@@ -60,7 +68,7 @@ export default function LocalizacionFastLook({ productos, onAgregar, onIrAVenta,
       .then((body) => {
         const recibido = (body as { panel?: PanelUbicaciones } | null)?.panel
         if (!recibido) throw new Error('Respuesta incompleta del servidor.')
-        if (vigente) { setPanel(recibido); setSinInstalar(false); setError('') }
+        if (vigente) { setPanel(recibido); setSinInstalar(false); setError(''); publicarPanelUbicaciones(recibido) }
       })
       .catch((e) => {
         if (!vigente) return
@@ -112,6 +120,20 @@ export default function LocalizacionFastLook({ productos, onAgregar, onIrAVenta,
     qrAtendido.current = ubicacionInicial.n
     queueMicrotask(() => abrirDesdeQr(`https://x/?ubicacion=${ubicacionInicial.id}`))
   }, [ubicacionInicial, indice, abrirDesdeQr])
+
+  const solicitudAtendida = useRef(0)
+  useEffect(() => {
+    if (!solicitudProducto || !panel || !indice || solicitudAtendida.current === solicitudProducto.n) return
+    solicitudAtendida.current = solicitudProducto.n
+    const producto = productosPorId.get(solicitudProducto.productoId)
+    const ubicaciones = ubicacionesActivasDe(panel, solicitudProducto.productoId)
+    queueMicrotask(() => {
+      setError('')
+      if (solicitudProducto.modo === 'ver' && ubicaciones.length) { setProductoFoco(solicitudProducto.productoId); verEnMapa(ubicaciones[0].ubicacion.id) }
+      else if (solicitudProducto.modo === 'asignar' && panel.puede_asignar && producto) { setProductoAsignar(producto); setAsignarN(solicitudProducto.n); setSeccion('asignar') }
+      else setError(solicitudProducto.modo === 'ver' ? 'Este producto todavía no tiene una ubicación activa.' : 'No tienes permiso para asignar lugar a productos.')
+    })
+  }, [solicitudProducto, panel, indice, productosPorId, verEnMapa])
 
   const enviarReporte = async () => {
     if (!reporte) return
@@ -173,7 +195,7 @@ export default function LocalizacionFastLook({ productos, onAgregar, onIrAVenta,
   </section>
 
   const pestana = (id: Seccion, Icono: typeof Search, texto: string, extra?: React.ReactNode) =>
-    <button type="button" className={seccion === id ? 'activo' : ''} onClick={() => { setSeccion(id); setError('') }}><Icono /> {texto}{extra}</button>
+    <button type="button" className={seccion === id ? 'activo' : ''} onClick={() => { setSeccion(id); setError(''); setProductoFoco(null) }}><Icono /> {texto}{extra}</button>
   const esAdmin = !!panel?.es_kikeadmin
   return <div className="fl-ubi">
     <header className="fl-ubi-header"><div><span>FAST LOOK 3D</span><h1>¿Dónde está?</h1></div>
@@ -188,6 +210,7 @@ export default function LocalizacionFastLook({ productos, onAgregar, onIrAVenta,
       {pestana('tareas', ListTodo, 'Mis tareas')}
       {esAdmin && pestana('solicitudes', ClipboardList, 'Solicitudes')}
       {esAdmin && pestana('etiquetas', QrCode, 'Etiquetas QR')}
+      {panel?.puede_asignar && pestana('asignar', MapPinPlus, 'Asignar lugar')}
       {esAdmin && pestana('administrar', Settings2, 'Administrar', reportesAbiertos > 0 && <em>{reportesAbiertos}</em>)}
     </nav>
     {sinInstalar && <p className="fl-ubi-nota">Las ubicaciones todavía no están instaladas en el servidor. Puedes recorrer el mapa y buscar productos; todos aparecen como «Ubicación pendiente de registrar».</p>}
@@ -201,6 +224,16 @@ export default function LocalizacionFastLook({ productos, onAgregar, onIrAVenta,
       <textarea maxLength={1000} rows={3} placeholder="¿Qué encontraste? (opcional)" value={reporte.comentario} onChange={(e) => setReporte({ ...reporte, comentario: e.target.value })} />
       <div className="fl-ubi-acciones"><button type="button" className="primario" onClick={() => void enviarReporte()}>Enviar reporte</button><button type="button" onClick={() => setReporte(null)}>Cancelar</button></div>
     </div>}
+    {seccion === 'mapa' && panel && productoFoco && productosPorId.get(productoFoco) && (() => {
+      const ubicaciones = ubicacionesActivasDe(panel, productoFoco)
+      return ubicaciones.length > 0 && <div className="fl-ubi-foco-producto" role="group" aria-label="Ubicaciones del producto">
+        <strong>{productosPorId.get(productoFoco)!.nombre}</strong>
+        <div className="fl-ubi-chips">{ubicaciones.map(({ asignacion: a, ubicacion: u }) => { const mueble = u.padre_id ? indice?.porId.get(u.padre_id) : undefined
+          return <button key={a.id} type="button" className={enfocar?.ubicacionId === u.id ? 'activo' : ''} onClick={() => verEnMapa(u.id)}>
+            <MapPin aria-hidden /><span><b>{u.codigo}</b> · {u.nombre}{mueble ? ` · ${mueble.codigo}` : ''} <small>({ETIQUETA_ROL[a.rol]})</small></span></button> })}</div>
+        <div className="fl-ubi-acciones"><button type="button" onClick={onIrAVenta}>Volver a la venta</button></div>
+      </div>
+    })()}
     {seccion === 'mapa' && <MapaFastLook panel={panel} indice={indice} productos={productos} productosPorId={productosPorId} operar={operar} enfocar={enfocar} onAgregar={agregar} />}
     {cargando && !indice && seccion !== 'mapa' && <p className="fl-ubi-vacio">Cargando ubicaciones…</p>}
     {indice && seccion === 'buscar' && vistaBuscar()}
@@ -208,6 +241,11 @@ export default function LocalizacionFastLook({ productos, onAgregar, onIrAVenta,
     {indice && seccion === 'tareas' && <TareasUbicaciones productos={productos} productosPorId={productosPorId} indice={indice} esAdmin={esAdmin} modo="mias" onLocalizar={verEnMapa} onCambio={() => void cargar()} />}
     {indice && seccion === 'solicitudes' && esAdmin && <TareasUbicaciones productos={productos} productosPorId={productosPorId} indice={indice} esAdmin modo="admin" onLocalizar={verEnMapa} onCambio={() => void cargar()} />}
     {indice && seccion === 'etiquetas' && esAdmin && <EtiquetasQR indice={indice} />}
+    {panel && indice && seccion === 'asignar' && panel.puede_asignar && <section className="fl-ubi-seccion">
+      <p className="fl-ubi-nota">Asigna el primer lugar de un producto que todavía no tiene ubicación, en un compartimento existente. Cambiar o quitar una ubicación es sólo de KIKEADMIN. No cambia existencias, precios ni costos.</p>
+      <AsignarPorCompartimento key={asignarN} panel={panel} indice={indice} productos={productos} productosPorId={productosPorId} operar={operar} productoInicial={productoAsignar} onProducto={setProductoAsignar} soloCrear />
+      <div className="fl-ubi-acciones"><button type="button" onClick={onIrAVenta}>Volver a la venta</button></div>
+    </section>}
     {panel && indice && seccion === 'administrar' && esAdmin && <AdministrarUbicaciones panel={panel} indice={indice} productos={productos} productosPorId={productosPorId} operar={operar} procesando={procesando} onRecargar={cargar} onVer={verEnMapa} onError={setError} />}
     <ScannerCodigoBarras abierto={escanerQr} onDetect={(codigo) => { setEscanerQr(false); abrirDesdeQr(codigo) }} onCerrar={() => setEscanerQr(false)} />
   </div>

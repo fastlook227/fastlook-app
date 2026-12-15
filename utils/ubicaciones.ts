@@ -176,6 +176,14 @@ export function destinosDesde(indice: IndiceUbicaciones, raices: string[]): Ubic
     .sort((a, b) => textoRuta(indice, a.id).localeCompare(textoRuta(indice, b.id), 'es'))
 }
 
+/** Ubicaciones válidas de un producto para «¿Dónde está?» en ventas: sólo en ubicaciones activas, la principal primero. */
+export function ubicacionesActivasDe(panel: Pick<PanelUbicaciones, 'ubicaciones' | 'asignaciones'>, productoId: string): { asignacion: AsignacionUbicacion; ubicacion: Ubicacion }[] {
+  const activas = new Map(panel.ubicaciones.filter((u) => u.activa).map((u) => [u.id, u]))
+  return panel.asignaciones.filter((a) => a.producto_id === productoId && activas.has(a.ubicacion_id))
+    .map((a) => ({ asignacion: a, ubicacion: activas.get(a.ubicacion_id)! }))
+    .sort((x, y) => ORDEN_ROL[x.asignacion.rol] - ORDEN_ROL[y.asignacion.rol] || x.ubicacion.codigo.localeCompare(y.ubicacion.codigo))
+}
+
 /**
  * Papel sugerido al guardar un producto en una ubicación: principal si todavía no tiene una;
  * si ya la tiene en otro lugar, secundaria (elegir principal ahí movería la principal actual).
