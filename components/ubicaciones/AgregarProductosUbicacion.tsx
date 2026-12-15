@@ -15,32 +15,26 @@ interface Props {
   destinos: Ubicacion[]
   destinoInicial?: string | null
   operar: OperarUbicaciones
-  /** Si el mueble aún no tiene ubicación: la crea (y la vincula al mapa) y devuelve su id. */
-  crearRaiz?: (codigo: string) => Promise<string | null>
 }
 
 /**
  * Registro rápido de KIKEADMIN: compartimento → buscar o escanear → producto existente → «Guardar ubicación».
+ * Las ubicaciones no se crean aquí: vienen de «Importar Sweet Home 3D».
  * Sólo asocia productos que ya existen a una ubicación (RPC asignar, que no duplica): no crea productos ni toca stock, precios o costos.
  */
-export default function AgregarProductosUbicacion({ productos, indice, destinos, destinoInicial, operar, crearRaiz }: Props) {
+export default function AgregarProductosUbicacion({ productos, indice, destinos, destinoInicial, operar }: Props) {
   const [abierto, setAbierto] = useState(false)
   const [destino, setDestino] = useState<string>(() => destinoInicial && destinos.some((d) => d.id === destinoInicial) ? destinoInicial : destinos[0]?.id ?? '')
   const [consulta, setConsulta] = useState('')
   const [producto, setProducto] = useState<Producto | null>(null)
   const [rol, setRol] = useState<RolUbicacion>('PRINCIPAL')
   const [escaner, setEscaner] = useState(false)
-  const [nueva, setNueva] = useState<{ codigo: string; nombre: string } | null>(null)
-  const [codigoRaiz, setCodigoRaiz] = useState('')
   const [guardados, setGuardados] = useState<{ clave: string; texto: string }[]>([])
-  const [ocupado, setOcupado] = useState(false)
-  // Ubicaciones recién creadas: el panel se recarga en segundo plano y tardan un momento en aparecer en el índice.
-  const [pendientes, setPendientes] = useState<Record<string, string>>({})
   const buscador = useRef<HTMLInputElement>(null)
   const diferida = useDeferredValue(consulta)
   const resultados = useMemo(() => buscarProductos(productos, indice, diferida, 8), [productos, indice, diferida])
-  const codigoDe = (id: string) => indice.porId.get(id)?.codigo ?? pendientes[id] ?? ''
-  const destinoValido = !!destino && (destinos.some((d) => d.id === destino) || !!pendientes[destino])
+  const codigoDe = (id: string) => indice.porId.get(id)?.codigo ?? ''
+  const destinoValido = !!destino && destinos.some((d) => d.id === destino)
 
   const elegir = (p: Producto) => { setProducto(p); setRol(rolSugerido(indice, p.id, destino)); setConsulta('') }
   const exacto = (codigo: string) => { const c = codigo.trim(); return c ? productos.find((p) => !p.archivado && (p.codigo_barras === c || p.codigo === c)) : undefined }
@@ -56,47 +50,20 @@ export default function AgregarProductosUbicacion({ productos, indice, destinos,
     setGuardados((g) => [{ clave: `${producto.id}-${destino}-${Date.now()}`, texto: `${producto.nombre} → ${codigo} (${ETIQUETA_ROL[rol]})` }, ...g].slice(0, 20))
     reiniciar()
   }
-  const crearCompartimento = async () => {
-    if (!nueva?.codigo.trim()) return
-    setOcupado(true)
-    const codigo = nueva.codigo.trim()
-    const r = await operar(`crear-compartimento-${destino}-${codigo}`, { accion: 'guardar', id: null, version: null,
-      datos: { codigo, nombre: nueva.nombre.trim() || codigo, tipo: 'COMPARTIMENTO', padre_id: destino || null, instrucciones: null, observaciones: null, orden: 0 } }, `${codigo} creado.`)
-    setOcupado(false)
-    const id = r && typeof r.id === 'string' ? r.id : null
-    if (id) { setPendientes((p) => ({ ...p, [id]: codigo })); setDestino(id); setNueva(null) }
-  }
-  const crearPrimera = async () => {
-    if (!crearRaiz || !codigoRaiz.trim()) return
-    setOcupado(true)
-    const id = await crearRaiz(codigoRaiz.trim())
-    setOcupado(false)
-    if (id) { setPendientes((p) => ({ ...p, [id]: codigoRaiz.trim() })); setDestino(id); setCodigoRaiz('') }
-  }
 
   if (!abierto) return <button type="button" className="primario fl-ubi-agregar-abrir" onClick={() => { setAbierto(true); requestAnimationFrame(() => buscador.current?.focus()) }}><Plus /> Agregar producto</button>
 
   const yaAqui = producto ? (indice.porProducto.get(producto.id) || []).find((a) => a.ubicacion_id === destino) : undefined
   const principalOtra = producto ? (indice.porProducto.get(producto.id) || []).find((a) => a.rol === 'PRINCIPAL' && a.ubicacion_id !== destino) : undefined
-  const opciones = [...destinos, ...Object.entries(pendientes).filter(([id]) => !destinos.some((d) => d.id === id)).map(([id, codigo]) => ({ id, codigo } as Ubicacion))]
 
   return <section className="fl-ubi-agregar" aria-label="Agregar productos a la ubicación">
     <header><strong>Agregar producto</strong><button type="button" aria-label="Cerrar" onClick={() => setAbierto(false)}><X /></button></header>
 
-    {!opciones.length ? <div className="fl-ubi-form">
-      <p className="fl-ubi-nota ancho">Este mueble todavía no tiene ubicación. Dale un código y sigue agregando productos.</p>
-      <label className="ancho">Código de la ubicación<input value={codigoRaiz} maxLength={30} autoCapitalize="characters" placeholder="V1" onChange={(e) => setCodigoRaiz(e.target.value.toUpperCase())} /></label>
-      <div className="fl-ubi-acciones ancho"><button type="button" className="primario" disabled={!codigoRaiz.trim() || ocupado || !crearRaiz} onClick={() => void crearPrimera()}>Crear y continuar</button></div>
-    </div> : <>
+    {!destinos.length ? <p className="fl-ubi-nota">Este objeto todavía no tiene ubicación registrada. Se registra con «Importar Sweet Home 3D».</p> : <>
       <label className="fl-ubi-agregar-destino">1. Guardar en
         <select value={destino} onChange={(e) => { setDestino(e.target.value); if (producto) setRol(rolSugerido(indice, producto.id, e.target.value)) }}>
-          {opciones.map((u) => <option key={u.id} value={u.id}>{indice.porId.has(u.id) ? `${textoRuta(indice, u.id)} · ${u.nombre}` : `${u.codigo} (nueva)`}</option>)}
+          {destinos.map((u) => <option key={u.id} value={u.id}>{textoRuta(indice, u.id)} · {u.nombre}</option>)}
         </select></label>
-      {nueva ? <div className="fl-ubi-form">
-        <label>Código<input value={nueva.codigo} maxLength={30} autoCapitalize="characters" placeholder="V1-A2" onChange={(e) => setNueva({ ...nueva, codigo: e.target.value.toUpperCase() })} /></label>
-        <label>Nombre (opcional)<input value={nueva.nombre} maxLength={120} placeholder="Repisa superior" onChange={(e) => setNueva({ ...nueva, nombre: e.target.value })} /></label>
-        <div className="fl-ubi-acciones ancho"><button type="button" className="primario" disabled={!nueva.codigo.trim() || ocupado} onClick={() => void crearCompartimento()}>Crear dentro de {codigoDe(destino)}</button><button type="button" onClick={() => setNueva(null)}>Cancelar</button></div>
-      </div> : <button type="button" className="fl-ubi-agregar-nuevo" onClick={() => setNueva({ codigo: '', nombre: '' })}><Plus /> Nuevo compartimento dentro de {codigoDe(destino)}</button>}
 
       {!producto ? <>
         <div className="fl-ubi-fila-buscar">

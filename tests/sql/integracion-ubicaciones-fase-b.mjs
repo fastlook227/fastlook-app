@@ -289,6 +289,63 @@ test('establecimiento COMPLETO (fastlookmodel1COMPARTIMIENTOS.sh3d) después de 
   assert.deepEqual(await productos(), antes, 'ni precio, ni costo, ni stock cambian')
 })
 
+test('nombres automáticos de las 127 + 28 con las funciones reales: vista previa, sólo KIKEADMIN, versión, productos intactos, repetir = 0, reimportar = 0', { skip: omitir }, async () => {
+  const archivoSh3d = new URL('../../mapa-fastlook/fastlookmodel1COMPARTIMIENTOS.sh3d', import.meta.url)
+  if (!existsSync(archivoSh3d)) return
+  const { leerSh3d, planificarImportacion, operacionesElegidas, operacionesCompartimentos, ejecutarImportacion, lotesImportacion, esCodigoProvisional, PATRON_CODIGO_UBICACION } = await import('../../utils/importadorSh3d.ts')
+  const { proponerNombres, operacionesNombres, cuentaProvisionales } = await import('../../utils/nombresUbicaciones.ts')
+  const sh3d = await leerSh3d(new Uint8Array(readFileSync(archivoSh3d)))
+  // Igual que OrganizarNombres: los objetos salen del mapa publicado (distribucion.json).
+  const objetos = JSON.parse(archivo('mapa-3d/fastlook/distribucion.json')).muebles.filter((m) => m.tipo === 'MUEBLE' || m.tipo === 'VOLUMEN')
+  const llamar = (usuario) => (nombre, p) => rpc(usuario, {
+    guardar_ubicacion: 'public.guardar_ubicacion($1,$2,$3::jsonb)', vincular_ubicacion_3d: 'public.vincular_ubicacion_3d($1,$2::jsonb)', asignar_producto_ubicacion: 'public.asignar_producto_ubicacion($1,$2,$3,$4)',
+  }[nombre], nombre === 'asignar_producto_ubicacion' ? [p.p_producto_id, p.p_ubicacion_id, p.p_rol, p.p_notas] : nombre === 'vincular_ubicacion_3d' ? [p.p_id, JSON.stringify(p.p_referencia)] : [p.p_id, p.p_version, JSON.stringify(p.p_datos)])
+  const aplicar = async (ops, usuario = KIKE) => { let r = null; for (const lote of lotesImportacion(ops)) { r = await ejecutarImportacion(lote, llamar(usuario)); if (r.error) break } return r }
+  const panel = () => rpc(KIKE, 'public.obtener_panel_ubicaciones()')
+  const reimportar = async (objs = sh3d) => { const { ubicaciones, asignaciones } = await panel()
+    const plan = planificarImportacion({ objetos: objs, ubicaciones, asignaciones, productos: [], publicado: null })
+    const generales = operacionesElegidas(plan, new Set(plan.cambios.filter((c) => c.marcado).map((c) => c.clave))).ops
+    return [...generales, ...operacionesCompartimentos(plan, {}, generales).ops] }
+  const antes = await panel(), prodAntes = await productos(), totalAntes = antes.ubicaciones.length
+  assert.ok(cuentaProvisionales(antes.ubicaciones) > 100, 'hay nombres provisionales que organizar')
+  // Abrir la vista previa no escribe nada.
+  const propuestas = proponerNombres(antes.ubicaciones, objetos)
+  assert.deepEqual((await panel()).ubicaciones, antes.ubicaciones)
+  // Lo editado a mano no se toca (PISO-LLANTAS y V1-BUJIAS de las pruebas anteriores).
+  const manuales = antes.ubicaciones.filter((u) => u.activa && u.referencia_3d?.objeto_id && !esCodigoProvisional(u.codigo))
+  for (const m of manuales) assert.ok(!propuestas.some((p) => p.id === m.id && p.propuesto.codigo !== m.codigo), `código manual ${m.codigo} intacto`)
+  assert.ok(propuestas.every((p) => esCodigoProvisional(p.actual.codigo)), 'sólo se proponen las de código provisional')
+  // Sin colisiones: los códigos finales son únicos y válidos para la base.
+  const finales = new Map(antes.ubicaciones.map((u) => [u.id, u.codigo])); for (const p of propuestas) finales.set(p.id, p.propuesto.codigo)
+  assert.equal(new Set(finales.values()).size, finales.size)
+  assert.ok(propuestas.every((p) => PATRON_CODIGO_UBICACION.test(p.propuesto.codigo)))
+  const ind = propuestas.filter((p) => p.grupo === 'Independientes')
+  assert.equal(ind.length + antes.ubicaciones.filter((u) => u.activa && u.padre_id === null && u.tipo === 'COMPARTIMENTO' && !esCodigoProvisional(u.codigo) && u.referencia_3d).length, 28, 'las 28 independientes')
+  assert.ok(ind.every((p) => /^IND-\d{3}$/.test(p.propuesto.codigo) && /^Ubicación independiente \d+$/.test(p.propuesto.nombre)))
+  const v1 = propuestas.filter((p) => p.grupo === 'V1' && p.tipo === 'COMPARTIMENTO')
+  assert.ok(propuestas.some((p) => p.tipo === 'MUEBLE' && p.propuesto.codigo === 'V1'), 'la vitrina conserva V1 como código')
+  assert.ok(v1.length > 0 && v1.every((p) => /^V1-[ABC]\d$/.test(p.propuesto.codigo) && /^Compartimento (superior|medio|inferior) \d$/.test(p.propuesto.nombre)), JSON.stringify(v1.slice(0, 3)))
+  // El vendedor no puede aplicarlas; KIKEADMIN sí.
+  const ops = operacionesNombres(propuestas)
+  assert.match((await aplicar(ops, VEND)).error, /KIKEADMIN/)
+  assert.deepEqual((await panel()).ubicaciones, antes.ubicaciones, 'el vendedor no cambió nada')
+  assert.equal((await aplicar(ops)).error, null)
+  const despues = await panel()
+  assert.equal(despues.ubicaciones.length, totalAntes, 'no se crea ni borra nada')
+  for (const u of despues.ubicaciones) { const a = antes.ubicaciones.find((x) => x.id === u.id)
+    assert.equal(u.padre_id, a.padre_id); assert.deepEqual(u.referencia_3d?.objeto_id, a.referencia_3d?.objeto_id, 'el id de Sweet Home 3D se conserva') }
+  assert.deepEqual(despues.asignaciones.map((a) => [a.ubicacion_id, a.producto_id]).sort(), antes.asignaciones.map((a) => [a.ubicacion_id, a.producto_id]).sort(), 'productos intactos')
+  assert.equal(cuentaProvisionales(despues.ubicaciones.filter((u) => objetos.some((o) => o.id === u.referencia_3d?.objeto_id))), 0, 'ninguna del mapa queda provisional (las de objetos que ya no están en el mapa no tienen posición: se dejan)')
+  // Repetir no propone nada; la vista previa vieja choca con la versión y no pisa lo nuevo.
+  assert.deepEqual(proponerNombres(despues.ubicaciones, objetos), [])
+  assert.match((await aplicar(ops.slice(0, 1))).error, /Alguien más la modificó/)
+  // Reimportar el mismo modelo (o con objetos movidos) no duplica ni cambia códigos.
+  assert.equal((await reimportar()).length, 0, 'reimportar = 0')
+  const movidos = await reimportar(sh3d.map((o) => ({ ...o, x: o.x + 15 })))
+  assert.ok(movidos.every((o) => o.op !== 'crear' && (o.op !== 'editar' || despues.ubicaciones.find((u) => u.id === o.id).codigo === o.datos.codigo)), 'mover no crea ni recodifica')
+  assert.deepEqual(await productos(), prodAntes, 'ni precio, ni costo, ni stock cambian')
+})
+
 test('borrar un producto (Eliminar definitivamente en Cascos) sigue funcionando con ubicación, solicitud y reporte', { skip: omitir }, async () => {
   const P3 = u('a3')
   await q("insert into public.productos (id,codigo,nombre,tipo,precio,costo,stock) values ($1,'FL-03','Casco a borrar','CASCOS',900,500,1)", [P3])

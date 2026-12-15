@@ -176,12 +176,13 @@ test('calidad: máximos por opción, arranque por capacidad y automática con hi
   assert.equal(M.ajustarEscalaAuto({ ...base, escala: 0.6 }, 1.5, 90, 10_000).escala, 0.6, 'no baja del mínimo')
   for (const v of ['auto', 'alta', 'equilibrada', 'rendimiento']) assert.ok(M.esCalidadMapa(v))
   assert.ok(!M.esCalidadMapa('baja') && !M.esCalidadMapa(null))
-  // Cambiar la calidad no recrea el motor (no recarga modelos) y el diagnóstico es sólo de KIKEADMIN.
+  // Sin controles: el motor siempre arranca en automática (ajusta la resolución solo); ni selector de calidad ni diagnóstico en pantalla.
   const visor = readFileSync(join(RAIZ, 'components/mapa3d/VisorMapa3D.tsx'), 'utf8'), mapa = readFileSync(join(RAIZ, 'components/mapa3d/MapaFastLook.tsx'), 'utf8')
-  assert.match(visor, /\}, \[distribucion, encabezados\]\)/)
-  assert.match(visor, /motor\.current\?\.calidad\(calidad\)/)
-  assert.match(mapa, /diagnostico=\{esAdmin && diagnostico\}/)
-  assert.match(mapa, /vista === '3d' && esAdmin && <button[^\n]{0,80}setDiagnostico/)
+  assert.match(visor, /\}, \[distribucion, encabezados\]\)/, 'el motor no se recrea')
+  assert.match(visor, /calidad: 'auto',/)
+  for (const t of [visor, mapa]) assert.doesNotMatch(t, /Diagn[oó]stico|CALIDADES_MAPA|fl-mapa-calidad|localStorage/)
+  const motor = readFileSync(join(RAIZ, 'components/mapa3d/motorMapa3D.ts'), 'utf8')
+  assert.match(motor, /if \(calidad === 'auto' && escalaPendiente === null\)/, 'la automática sigue ajustando')
 })
 
 test('volumen de selección: sólo gana el toque dentro de su propio mueble (no a través de paredes)', async () => {
@@ -237,4 +238,116 @@ test('enfoque de cajas apiladas en un carrito pegado a la pared por su frente: s
   const p = M.posicionFoco(objetivo, [857, 556, 400], 220, [pared], otras, M.frenteMueble({ angulo: Math.PI / 2 }))
   assert.ok(M.vistaLibre(objetivo, p, [pared], otras))
   assert.ok(p[2] < 200, 'no termina mirando desde arriba a través de la caja de encima')
+})
+
+// ---------- «Caminar aquí» y caminata rápida ----------
+type Pared = DistribucionMapa['paredes'][number]
+type Mueble = DistribucionMapa['muebles'][number]
+let nPared = 0
+const pared = (x1: number, y1: number, x2: number, y2: number): Pared => ({ id: `w${nPared++}`, x1, y1, x2, y2, alto: 250, grosor: 10 }) as Pared
+const pieza = (id: string, tipo: 'MUEBLE' | 'VOLUMEN', x: number, y: number, ancho: number, profundo: number, elevacion: number, alto: number, angulo = 0): Mueble =>
+  ({ id, nombre: id, catalogo: null, tipo, modelo: null, x, y, elevacion, angulo, ancho, profundo, alto, espejo: false, color: null }) as Mueble
+/** Prepara lo mismo que el motor (malla + zona alcanzable desde quien camina) y devuelve el punto para un objeto. */
+function caminar(d: Pick<DistribucionMapa, 'paredes' | 'muebles'>, desde: [number, number], objetoId: string) {
+  const seg = M.obstaculos(d), malla = M.crearMallaNavegacion(d, seg), m = d.muebles.find((x) => x.id === objetoId)!
+  const contienen = m.tipo === 'VOLUMEN' ? d.muebles.filter((x) => x.tipo === 'MUEBLE' && M.contieneVolumen(x, m)) : []
+  const base = contienen[0] ?? m, estorban = d.muebles.filter((x) => x.tipo === 'MUEBLE' && x.id !== m.id && !contienen.includes(x))
+  const alcanzable = M.zonaAlcanzable(malla, ...desde)
+  const p = M.puntoCaminar(malla, alcanzable, m, base, d.paredes, estorban, base.tipo === 'MUEBLE' ? M.frenteMueble(base) : undefined)
+  return { p, seg, malla, alcanzable, m }
+}
+const celdaDe = (n: { x0: number; y0: number; celda: number; columnas: number }, x: number, y: number) => Math.floor((y - n.y0) / n.celda) * n.columnas + Math.floor((x - n.x0) / n.celda)
+
+// Local sintético: A (0–400) ─puerta de 100 cm─ B (400–600) │ C (600–800) cerrado, sin puerta.
+const LOCAL = {
+  paredes: [pared(0, 0, 800, 0), pared(800, 0, 800, 400), pared(800, 400, 0, 400), pared(0, 400, 0, 0),
+    pared(400, 0, 400, 150), pared(400, 250, 400, 400), pared(600, 0, 600, 400)],
+  muebles: [
+    // Estante pegado a la pared de arriba de B, frente hacia +y; compartimento abajo y otro a 2 m.
+    pieza('estante', 'MUEBLE', 500, 25, 120, 40, 0, 220), pieza('bajo', 'VOLUMEN', 500, 25, 30, 30, 5, 25), pieza('alto', 'VOLUMEN', 500, 25, 30, 30, 190, 25),
+    pieza('en-c', 'MUEBLE', 700, 200, 60, 40, 0, 100), pieza('caja-c', 'VOLUMEN', 700, 200, 20, 20, 20, 20),
+  ],
+}
+
+test('caminar aquí: llega por la puerta a otra habitación, frente al mueble pegado a la pared, libre, dentro y mirando al compartimento', () => {
+  for (const id of ['estante', 'bajo', 'alto']) {
+    const { p, seg, malla, alcanzable } = caminar(LOCAL, [100, 200], id)
+    assert.ok(p, id)
+    assert.ok(p.x > 400 + M.RADIO_PERSONA && p.x < 600 - M.RADIO_PERSONA && p.y > 45 && p.y < 400, `${id}: dentro de B, enfrente del estante (${p.x}, ${p.y})`)
+    assert.ok(M.posicionLibre(p.x, p.y, seg), `${id}: no cae dentro de un mueble ni de una pared`)
+    assert.ok(alcanzable[celdaDe(malla, p.x, p.y)], `${id}: conectado caminando con quien camina`)
+    assert.ok(M.vistaLibre([p.x, p.y, M.ALTURA_OJOS], [500, 25, 10], LOCAL.paredes, []), 'sin pared en medio')
+    // Orientación: direccionYaw(yaw) apunta al objeto.
+    const [fx, fy] = M.direccionYaw(p.yaw), dx = 500 - p.x, dy = 25 - p.y
+    assert.ok((fx * dx + fy * dy) / Math.hypot(dx, dy) > 0.99, `${id}: mira hacia el objeto`)
+  }
+  assert.ok(caminar(LOCAL, [100, 200], 'alto').p!.pitch < 0, 'compartimento elevado: mira hacia arriba')
+  assert.ok(caminar(LOCAL, [100, 200], 'bajo').p!.pitch > 0, 'compartimento bajo: mira hacia abajo')
+})
+
+test('caminar aquí: habitación cerrada sin puerta → no hay punto accesible (no se teletransporta a través de la pared)', () => {
+  assert.equal(caminar(LOCAL, [100, 200], 'caja-c').p, null)
+  assert.equal(caminar(LOCAL, [100, 200], 'en-c').p, null)
+  // Desde dentro de C sí se llega; desde B no se llega a A si se tapa la puerta.
+  assert.ok(caminar(LOCAL, [700, 330], 'caja-c').p)
+  const sinPuerta = { ...LOCAL, paredes: [...LOCAL.paredes, pared(400, 140, 400, 260)] }
+  assert.equal(caminar(sinPuerta, [100, 200], 'bajo').p, null)
+  assert.equal(M.SIN_PUNTO_ACCESIBLE, 'No se encontró un punto accesible para caminar hasta esta ubicación')
+  // Fuera del local nunca: ninguna celda transitable queda fuera del rectángulo de paredes.
+  const { malla } = caminar(LOCAL, [100, 200], 'bajo')
+  for (let k = 0; k < malla.libre.length; k++) if (malla.libre[k]) {
+    const x = malla.x0 + (k % malla.columnas + 0.5) * malla.celda, y = malla.y0 + (Math.floor(k / malla.columnas) + 0.5) * malla.celda
+    assert.ok(x > 0 && x < 800 && y > 0 && y < 400)
+  }
+})
+
+test('caminar aquí: pasillo angosto — se cruza si cabe una persona; si no, no hay punto', () => {
+  const pasillo = (ancho: number) => ({
+    paredes: [pared(0, 0, 700, 0), pared(700, 0, 700, 400), pared(700, 400, 0, 400), pared(0, 400, 0, 0),
+      pared(300, 0, 300, 200 - ancho / 2), pared(300, 200 + ancho / 2, 300, 400), pared(400, 0, 400, 200 - ancho / 2), pared(400, 200 + ancho / 2, 400, 400),
+      pared(300, 200 - ancho / 2, 400, 200 - ancho / 2), pared(300, 200 + ancho / 2, 400, 200 + ancho / 2)],
+    muebles: [pieza('mesa', 'MUEBLE', 640, 200, 60, 60, 0, 90)], // a más de 2.4 m de la boca del pasillo: hay que cruzarlo
+  })
+  const ancho = caminar(pasillo(70), [100, 200], 'mesa').p
+  assert.ok(ancho && ancho.x > 400, 'pasillo de 70 cm (60 libres): se llega al otro cuarto')
+  assert.equal(caminar(pasillo(40), [100, 200], 'mesa').p, null, 'pasillo de 40 cm (30 libres): una persona no cabe')
+})
+
+test('caminata rápida (ESPACIO): más rápida pero nunca atraviesa una pared, aun con cuadros lentos', () => {
+  const motor = readFileSync(join(RAIZ, 'components/mapa3d/motorMapa3D.ts'), 'utf8')
+  assert.match(motor, /const FACTOR_RAPIDO = 2\.5/)
+  assert.match(motor, /paso = VELOCIDAD \* \(teclas\.has\('espacio'\) \? FACTOR_RAPIDO : 1\) \* dt/)
+  assert.match(motor, /if \(esControl\(e\.target\)\) return\s+e\.preventDefault\(\)/, 'ESPACIO no desplaza la página, salvo en botones y campos')
+  assert.match(motor, /e\.key === ' ' \? 'espacio'/); assert.doesNotMatch(motor, /shiftKey|'shift'/i, 'Shift ya no corre')
+  assert.match(motor, /Math\.min\(reloj\.getDelta\(\), 0\.1\)/, 'cuadro más lento acotado a 0.1 s')
+  const visor = readFileSync(join(RAIZ, 'components/mapa3d/VisorMapa3D.tsx'), 'utf8')
+  assert.match(visor, /mantén ESPACIO: más rápido/); assert.doesNotMatch(visor, /Shift/)
+  // 140 cm/s × 2.5 × 0.1 s = 35 cm por cuadro contra una pared de 7.5 cm (la más delgada del modelo).
+  const seg = M.obstaculos({ paredes: [{ ...pared(200, -1e5, 200, 1e5), grosor: 7.5 }], muebles: [] })
+  for (const angulo of [0, 0.3, -0.6, 1.2]) {
+    let x = 100, y = 0
+    for (let i = 0; i < 200; i++) [x, y] = M.moverConColision(x, y, Math.cos(angulo) * 35, Math.sin(angulo) * 35, seg)
+    assert.ok(x < 200 - 3.75 - M.RADIO_PERSONA + 1e-6, `ángulo ${angulo}: se queda de su lado (x=${x})`)
+  }
+})
+
+test('caminar aquí en el modelo real: TODOS los compartimentos y muebles tienen un punto accesible, libre, conectado y sin pared en medio', () => {
+  const malla = M.crearMallaNavegacion(D, segmentos), inicio = M.puntoInicio(D, segmentos), alcanzable = M.zonaAlcanzable(malla, inicio.x, inicio.y)
+  const objetos = D.muebles.filter((m) => m.tipo === 'VOLUMEN' || m.tipo === 'MUEBLE')
+  assert.equal(objetos.filter((m) => m.tipo === 'VOLUMEN').length, 127)
+  const sinPunto: string[] = []
+  for (const m of objetos) {
+    const contienen = m.tipo === 'VOLUMEN' ? D.muebles.filter((x) => x.tipo === 'MUEBLE' && M.contieneVolumen(x, m)).sort((a, b) => a.ancho * a.profundo * a.alto - b.ancho * b.profundo * b.alto) : []
+    const base = contienen[0] ?? m, estorban = D.muebles.filter((x) => x.tipo === 'MUEBLE' && x.id !== m.id && !contienen.includes(x))
+    const p = M.puntoCaminar(malla, alcanzable, m, base, D.paredes, estorban, base.tipo === 'MUEBLE' ? M.frenteMueble(base) : undefined)
+    if (!p) { sinPunto.push(`${m.nombre} ${m.id}`); continue }
+    assert.ok(M.posicionLibre(p.x, p.y, segmentos), m.id)
+    assert.ok(alcanzable[celdaDe(malla, p.x, p.y)], m.id)
+    assert.ok(M.vistaLibre([p.x, p.y, M.ALTURA_OJOS], [m.x, m.y, m.elevacion + m.alto / 2], D.paredes, []), `${m.id}: sin pared en medio`)
+  }
+  assert.deepEqual(sinPunto, [])
+  const motor = readFileSync(join(RAIZ, 'components/mapa3d/motorMapa3D.ts'), 'utf8'), visor = readFileSync(join(RAIZ, 'components/mapa3d/VisorMapa3D.tsx'), 'utf8')
+  assert.match(motor, /malla \?\?= crearMallaNavegacion\(d, segmentos\)/, 'la malla se calcula una vez, al primer uso')
+  assert.match(motor, /if \(!punto\) return false/)
+  assert.match(visor, /onAviso\(`\$\{SIN_PUNTO_ACCESIBLE\}\.`\)/, 'sin punto: aviso y la persona no se mueve')
 })

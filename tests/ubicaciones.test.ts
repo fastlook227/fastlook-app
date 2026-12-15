@@ -166,16 +166,15 @@ test('etiquetas: dirección oficial fija; el API sólo llama RPC instaladas por 
 test('registro rápido: destinos del mueble, papel sugerido y sólo asignar productos existentes (KIKEADMIN)', () => {
   const inactiva = U.indexarUbicaciones({ ...PANEL, ubicaciones: [...PANEL.ubicaciones, ubi('B3', 'V1-B3', 'V1', { activa: false })] })
   assert.deepEqual(U.destinosDesde(inactiva, ['V1']).map((u) => u.id), ['V1', 'A2'], 'el mueble y sus compartimentos activos, en orden de ruta')
-  assert.deepEqual(U.destinosDesde(indice, []).map((u) => u.id), [], 'mueble sin ubicación: hay que crearla primero')
+  assert.deepEqual(U.destinosDesde(indice, []).map((u) => u.id), [], 'objeto sin ubicación: se registra con «Importar Sweet Home 3D»')
   assert.equal(U.rolSugerido(indice, '05', 'A2'), 'PRINCIPAL', 'sin principal: principal')
   assert.equal(U.rolSugerido(indice, '01', 'A2'), 'PRINCIPAL', 'ya es su principal')
   assert.equal(U.rolSugerido(indice, '01', 'Z7'), 'SECUNDARIA', 'tiene principal en otro lado: no se la quita sin querer')
   const ui = fuente('components/ubicaciones/AgregarProductosUbicacion.tsx')
-  // Sólo dos operaciones: asignar (upsert por ubicación+producto, no duplica) y crear ubicaciones. Nada de productos, stock, precio o costo.
-  assert.deepEqual([...ui.matchAll(/accion: '([a-z-]+)'/g)].map((m) => m[1]).sort(), ['asignar', 'guardar'])
+  // Una sola operación: asignar (upsert por ubicación+producto, no duplica). Ya no crea ubicaciones: vienen de «Importar Sweet Home 3D».
+  assert.deepEqual([...ui.matchAll(/accion: '([a-z-]+)'/g)].map((m) => m[1]), ['asignar'])
   assert.doesNotMatch(ui, /\b(stock|precio|costo)\s*:|accion: 'acomodar'/)
-  assert.match(fuente('components/mapa3d/MapaFastLook.tsx'), /esAdmin && indice && esSeleccionable\(seleccion\) && <AgregarProductosUbicacion/)
-  assert.match(fuente('components/ubicaciones/LocalizacionFastLook.tsx'), /actual && esAdmin && actual\.activa && <AgregarProductosUbicacion/)
+  assert.match(fuente('components/mapa3d/MapaFastLook.tsx'), /esAdmin && indice && esSeleccionable\(seleccion\) && vinculadas\.some\(\(u\) => u\.activa\) && <AgregarProductosUbicacion/)
   const sql = fuente('fastlook_ubicaciones.sql')
   assert.match(sql, /on conflict \(ubicacion_id, producto_id\) do update set rol = excluded\.rol/, 'asignar no duplica')
   const asignar = sql.slice(sql.indexOf('function public.asignar_producto_ubicacion'), sql.indexOf('function public.quitar_producto_ubicacion'))

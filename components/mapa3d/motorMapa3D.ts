@@ -6,8 +6,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { MTLLoader } from 'three/examples/jsm/loaders/MTLLoader.js'
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js'
 import {
-  ajustarEscalaAuto, ALTURA_OJOS, contieneVolumen, frenteMueble, posicionFoco, direccionYaw, escalaInicial, escalaMaxima, limitesDistribucion, moverConColision, obstaculos, puntoFrenteA, puntoInicio,
-  rotacionDesdeYaw, tramosPared, type CalidadMapa, type DistribucionMapa, type EstadoAuto, type MuebleSh3d, type Segmento,
+  ajustarEscalaAuto, ALTURA_OJOS, contieneVolumen, crearMallaNavegacion, frenteMueble, posicionFoco, direccionYaw, escalaInicial, escalaMaxima, limitesDistribucion, moverConColision, obstaculos, puntoCaminar, puntoInicio,
+  rotacionDesdeYaw, tramosPared, zonaAlcanzable, type CalidadMapa, type DistribucionMapa, type EstadoAuto, type MallaNavegacion, type MuebleSh3d, type Segmento,
 } from '../../utils/mapa3d'
 
 export type ModoMapa = 'recorrido' | 'aerea'
@@ -39,7 +39,9 @@ export interface MotorMapa {
   destruir: () => void
 }
 
-const VELOCIDAD = 140 // cm/s caminando; Shift duplica
+const VELOCIDAD = 140 // cm/s caminando
+// Con ESPACIO: rápido pero sin saltar paredes (moverConColision avanza en pasos más cortos que el radio de la persona).
+const FACTOR_RAPIDO = 2.5
 const GIRO = 1.8 // rad/s con flechas
 
 /** Normaliza un modelo como Sweet Home 3D y lo coloca en su sitio. */
@@ -236,6 +238,8 @@ export function crearMotorMapa(contenedor: HTMLElement, o: OpcionesMotor): Motor
 
   const l = limitesDistribucion(d), centro = new THREE.Vector3((l.minX + l.maxX) / 2, 0, (l.minY + l.maxY) / 2)
   const segmentos: Segmento[] = obstaculos(d)
+  // Malla de navegación de «Caminar aquí»: se calcula la primera vez que se usa, no al abrir el mapa.
+  let malla: MallaNavegacion | null = null
   const inicio = puntoInicio(d, segmentos)
   const jugador = { x: inicio.x, y: inicio.y, yaw: inicio.yaw, pitch: 0.08 }
 
@@ -424,15 +428,22 @@ export function crearMotorMapa(contenedor: HTMLElement, o: OpcionesMotor): Motor
     o.onSeleccion?.(mueble, punto)
   }
   const esCampo = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))
+  // ESPACIO en un botón, enlace o control lo activa (accesibilidad): ahí no se usa para correr.
+  const esControl = (t: EventTarget | null) => t instanceof HTMLElement && (esCampo(t) || !!t.closest('button, a[href], summary, [role="button"], [role="checkbox"], [role="switch"], [role="menuitem"], [role="tab"]'))
   const alTecla = (e: KeyboardEvent) => {
     if (modo !== 'recorrido' || esCampo(e.target) || e.ctrlKey || e.altKey || e.metaKey) return
-    const k = e.key.toLowerCase()
-    if (['w', 'a', 's', 'd', 'q', 'e', 'r', 'f', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(k)) {
+    const k = e.key === ' ' ? 'espacio' : e.key.toLowerCase()
+    if (k === 'espacio') {
+      if (esControl(e.target)) return
+      e.preventDefault() // que la página no se desplace mientras se camina
+      teclas.add(k); return
+    }
+    if (['w', 'a', 's', 'd', 'q', 'e', 'r', 'f', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
       if (k.startsWith('arrow')) e.preventDefault()
       teclas.add(k)
     }
   }
-  const alSoltarTecla = (e: KeyboardEvent) => teclas.delete(e.key.toLowerCase())
+  const alSoltarTecla = (e: KeyboardEvent) => teclas.delete(e.key === ' ' ? 'espacio' : e.key.toLowerCase())
   const alPerderFoco = () => teclas.clear()
   renderer.domElement.addEventListener('pointerdown', alPresionar)
   window.addEventListener('pointermove', alMover)
@@ -455,7 +466,7 @@ export function crearMotorMapa(contenedor: HTMLElement, o: OpcionesMotor): Motor
       const adelante = Math.max(-1, Math.min(1, entrada.adelante + t('w') + t('arrowup') - t('s') - t('arrowdown')))
       const lateral = Math.max(-1, Math.min(1, entrada.lateral + t('d') - t('a')))
       if (adelante || lateral) {
-        const [fx, fy] = direccionYaw(jugador.yaw), paso = VELOCIDAD * (teclas.has('shift') ? 2 : 1) * dt
+        const [fx, fy] = direccionYaw(jugador.yaw), paso = VELOCIDAD * (teclas.has('espacio') ? FACTOR_RAPIDO : 1) * dt
         // Derecha de quien mira hacia (fx, fy) con y hacia abajo: (-fy, fx).
         const [x, y] = moverConColision(jugador.x, jugador.y, (fx * adelante - fy * lateral) * paso, (fy * adelante + fx * lateral) * paso, segmentos)
         if (x !== jugador.x || y !== jugador.y) pedirRender()
@@ -522,9 +533,16 @@ export function crearMotorMapa(contenedor: HTMLElement, o: OpcionesMotor): Motor
     enfocar,
     caminarA: (objetoId) => {
       const m = d.muebles.find((x) => x.id === objetoId)
-      const punto = m ? puntoFrenteA(m, segmentos) : null
+      if (!m) return false
+      // Sólo a un lugar transitable, dentro del local y conectado caminando con donde está la persona (nunca a través de una pared).
+      malla ??= crearMallaNavegacion(d, segmentos)
+      const contienen = m.tipo === 'VOLUMEN' ? d.muebles.filter((x) => x.tipo === 'MUEBLE' && contieneVolumen(x, m)).sort((a, b) => a.ancho * a.profundo * a.alto - b.ancho * b.profundo * b.alto) : []
+      const base = contienen[0] ?? m
+      const estorban = d.muebles.filter((x) => x.tipo === 'MUEBLE' && x.id !== m.id && !contienen.includes(x))
+      const punto = puntoCaminar(malla, zonaAlcanzable(malla, jugador.x, jugador.y), m, base, d.paredes, estorban, base.tipo === 'MUEBLE' ? frenteMueble(base) : undefined)
       if (!punto) return false
-      jugador.x = punto.x; jugador.y = punto.y; jugador.yaw = punto.yaw; jugador.pitch = 0.15
+      animacionMirada = null
+      jugador.x = punto.x; jugador.y = punto.y; jugador.yaw = punto.yaw; jugador.pitch = punto.pitch
       resaltar(objetoId)
       fijarModo('recorrido')
       return true

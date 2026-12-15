@@ -219,6 +219,85 @@ export function puntoInicio(d: DistribucionMapa, segmentos: Segmento[]): { x: nu
   return { x: cx, y: (l.minY + l.maxY) / 2, yaw: 0, ajustado: true }
 }
 
+// ---------- navegación: «Caminar aquí» ----------
+/**
+ * Malla de navegación simplificada (se calcula una vez, sin three.js): una celda es transitable si una persona cabe ahí sin
+ * tocar paredes ni muebles (posicionLibre) y está dentro del rectángulo de las paredes del local. No se exige pared en los
+ * cuatro lados: el plano real deja abierto el frente de la tienda. Que se llegue caminando lo decide zonaAlcanzable.
+ */
+export interface MallaNavegacion { x0: number; y0: number; celda: number; columnas: number; filas: number; libre: Uint8Array }
+export function crearMallaNavegacion(d: Pick<DistribucionMapa, 'muebles' | 'paredes'>, segmentos: Segmento[], celda = 12): MallaNavegacion {
+  const l = limitesDistribucion({ paredes: d.paredes, muebles: d.paredes.length ? [] : d.muebles })
+  const columnas = Math.max(1, Math.ceil((l.maxX - l.minX) / celda)), filas = Math.max(1, Math.ceil((l.maxY - l.minY) / celda))
+  const libre = new Uint8Array(columnas * filas)
+  for (let j = 0; j < filas; j++) for (let i = 0; i < columnas; i++) {
+    const x = l.minX + (i + 0.5) * celda, y = l.minY + (j + 0.5) * celda
+    const dentro = x > l.minX + RADIO_PERSONA && x < l.maxX - RADIO_PERSONA && y > l.minY + RADIO_PERSONA && y < l.maxY - RADIO_PERSONA
+    if (dentro && posicionLibre(x, y, segmentos)) libre[j * columnas + i] = 1
+  }
+  return { x0: l.minX, y0: l.minY, celda, columnas, filas, libre }
+}
+const centroCelda = (n: MallaNavegacion, k: number): [number, number] => [n.x0 + (k % n.columnas + 0.5) * n.celda, n.y0 + (Math.floor(k / n.columnas) + 0.5) * n.celda]
+/** Celdas a las que se llega caminando desde (x, y): recorrido en anchura por celdas vecinas transitables. Vacío si (x, y) no está en zona transitable. */
+export function zonaAlcanzable(n: MallaNavegacion, x: number, y: number): Uint8Array {
+  const alcanzable = new Uint8Array(n.libre.length)
+  // Celda de partida: la transitable más cercana a menos de ~2 celdas (quien camina siempre está en zona libre).
+  let inicio = -1, mejor = Infinity
+  const ci = Math.floor((x - n.x0) / n.celda), cj = Math.floor((y - n.y0) / n.celda)
+  for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) {
+    const i = ci + di, j = cj + dj, k = j * n.columnas + i
+    if (i < 0 || j < 0 || i >= n.columnas || j >= n.filas || !n.libre[k]) continue
+    const [cx, cy] = centroCelda(n, k), dist = Math.hypot(cx - x, cy - y)
+    if (dist < mejor) { mejor = dist; inicio = k }
+  }
+  if (inicio < 0) return alcanzable
+  const cola = new Int32Array(n.libre.length); let a = 0, b = 0
+  cola[b++] = inicio; alcanzable[inicio] = 1
+  while (a < b) {
+    const k = cola[a++], i = k % n.columnas
+    for (const v of [i > 0 ? k - 1 : -1, i < n.columnas - 1 ? k + 1 : -1, k - n.columnas, k + n.columnas]) {
+      if (v >= 0 && v < n.libre.length && n.libre[v] && !alcanzable[v]) { alcanzable[v] = 1; cola[b++] = v }
+    }
+  }
+  return alcanzable
+}
+/** Distancia en planta de un punto al borde de la caja girada de un mueble (0 si está dentro). */
+const distanciaACaja = (x: number, y: number, m: Caja) => {
+  const dx = x - m.x, dy = y - m.y, c = Math.cos(-m.angulo), s = Math.sin(-m.angulo)
+  return Math.hypot(Math.max(0, Math.abs(dx * c - dy * s) - m.ancho / 2), Math.max(0, Math.abs(dx * s + dy * c) - m.profundo / 2))
+}
+/**
+ * Dónde pararse para ver un objeto: una celda transitable, conectada caminando con la posición actual, cerca del objeto
+ * (de preferencia por el frente de su mueble) y con vista libre de paredes hasta él. Nunca atraviesa paredes ni cae dentro
+ * de un mueble o fuera del local. null si no existe: quien llama avisa y no mueve a nadie.
+ * `base`: la caja que se rodea (el mueble que contiene al compartimento, o el propio objeto); `objetivo`: lo que se mira.
+ */
+export function puntoCaminar(n: MallaNavegacion, alcanzable: Uint8Array, objetivo: Caja, base: Caja, paredes: Pick<ParedSh3d, 'x1' | 'y1' | 'x2' | 'y2' | 'alto'>[], muebles: Caja[], frente?: [number, number]): { x: number; y: number; yaw: number; pitch: number } | null {
+  const centro: Punto3 = [objetivo.x, objetivo.y, objetivo.elevacion + objetivo.alto / 2]
+  const candidatos: { x: number; y: number; costo: number }[] = []
+  for (let k = 0; k < alcanzable.length; k++) {
+    if (!alcanzable[k]) continue
+    const [x, y] = centroCelda(n, k), borde = distanciaACaja(x, y, base)
+    if (borde < 20 || borde > 240) continue
+    const dx = x - base.x, dy = y - base.y, largo = Math.hypot(dx, dy) || 1
+    // Ideal: a unos 60 cm del borde y, si el mueble tiene frente, de ese lado.
+    candidatos.push({ x, y, costo: Math.abs(borde - 60) / 60 + (frente ? (1 - (dx * frente[0] + dy * frente[1]) / largo) * 1.5 : 0) })
+  }
+  candidatos.sort((a, b) => a.costo - b.costo)
+  let elegido: { x: number; y: number } | null = null, sinPared: { x: number; y: number } | null = null
+  for (const c of candidatos.slice(0, 400)) {
+    const ojo: Punto3 = [c.x, c.y, ALTURA_OJOS]
+    if (!vistaLibre(ojo, centro, paredes, [])) continue // a través de una pared, nunca
+    sinPared ??= c
+    if (vistaLibre(ojo, centro, paredes, muebles)) { elegido = c; break }
+  }
+  const p = elegido ?? sinPared // si un mueble tapa la vista desde todos lados, el lugar alcanzable más cercano sin pared en medio
+  if (!p) return null
+  const dx = centro[0] - p.x, dy = centro[1] - p.y
+  return { x: p.x, y: p.y, yaw: Math.atan2(-dx, dy), pitch: Math.max(-1.2, Math.min(1.2, Math.atan2(ALTURA_OJOS - centro[2], Math.hypot(dx, dy)))) }
+}
+export const SIN_PUNTO_ACCESIBLE = 'No se encontró un punto accesible para caminar hasta esta ubicación'
+
 // ---------- calidad gráfica ----------
 export type CalidadMapa = 'auto' | 'alta' | 'equilibrada' | 'rendimiento'
 export const CALIDADES_MAPA: { valor: CalidadMapa; etiqueta: string }[] = [
