@@ -3,13 +3,14 @@
 import { useMemo, useState } from 'react'
 import { ArrowRightLeft, Camera, Eye, History, Pencil, Power, Star, Trash2 } from 'lucide-react'
 import { encabezadosUbicaciones, FotoUbicacion, type OperarUbicaciones } from '@/components/ubicaciones/comun'
+import AsignarPorCompartimento from '@/components/ubicaciones/AsignarPorCompartimento'
 import ImportarSh3d from '@/components/ubicaciones/ImportarSh3d'
 import OrganizarNombres from '@/components/ubicaciones/OrganizarNombres'
 import type { Producto } from '@/types'
-import type { CambioUbicacion, PanelUbicaciones, RolUbicacion, TipoUbicacion, Ubicacion } from '@/types/ubicaciones'
+import type { CambioUbicacion, PanelUbicaciones, TipoUbicacion, Ubicacion } from '@/types/ubicaciones'
 import { crearVariantesImagenProducto } from '@/utils/imagenes'
 import { cuentaProvisionales } from '@/utils/nombresUbicaciones'
-import { buscarProductos, descendientes, ETIQUETA_ROL, productosSinUbicacion, textoRuta, TIPOS_UBICACION, ubicacionesVacias, type IndiceUbicaciones } from '@/utils/ubicaciones'
+import { descendientes, ETIQUETA_ROL, productosSinUbicacion, textoRuta, TIPOS_UBICACION, ubicacionesVacias, type IndiceUbicaciones } from '@/utils/ubicaciones'
 
 type Vista = 'ubicaciones' | 'importar' | 'nombres' | 'asignar' | 'pendientes' | 'reportes' | 'historial'
 interface Props {
@@ -30,9 +31,7 @@ export default function AdministrarUbicaciones({ panel, indice, productos, produ
   const [vista, setVista] = useState<Vista>('ubicaciones')
   const [form, setForm] = useState<Formulario | null>(null)
   const [seleccion, setSeleccion] = useState<string>('')
-  const [busqueda, setBusqueda] = useState('')
   const [producto, setProducto] = useState<Producto | null>(null)
-  const [destino, setDestino] = useState({ ubicacionId: '', rol: 'PRINCIPAL' as RolUbicacion, notas: '' })
   const [alias, setAlias] = useState('')
   const [mover, setMover] = useState<Record<string, string>>({})
   const [notaResolucion, setNotaResolucion] = useState<Record<string, string>>({})
@@ -48,7 +47,6 @@ export default function AdministrarUbicaciones({ panel, indice, productos, produ
   }, [indice])
   const sinUbicacion = useMemo(() => productosSinUbicacion(productos, indice), [productos, indice])
   const vacias = useMemo(() => ubicacionesVacias(indice), [indice])
-  const candidatos = useMemo(() => busqueda.trim() ? buscarProductos(productos, indice, busqueda, 15) : [], [productos, indice, busqueda])
   const seleccionada = seleccion ? indice.porId.get(seleccion) : undefined
   const opcionUbicacion = (u: Ubicacion) => <option key={u.id} value={u.id}>{textoRuta(indice, u.id)} · {u.nombre}</option>
 
@@ -73,7 +71,10 @@ export default function AdministrarUbicaciones({ panel, indice, productos, produ
     } catch (e) { onError(e instanceof Error ? e.message : 'No fue posible subir la fotografía.') }
     finally { setSubiendo(false) }
   }
-  const elegirProducto = (p: Producto) => { setProducto(p); setAlias(indice.alias.get(p.id) || ''); setVista('asignar') }
+  // Un error que quedó de otra vista (p. ej. TIENE_PRODUCTOS al desactivar) no se arrastra al cambiar de vista; la validación sigue en la base.
+  const cambiarVista = (v: Vista) => { setVista(v); onError('') }
+  const alElegir = (p: Producto | null) => { setProducto(p); setAlias(p ? indice.alias.get(p.id) || '' : '') }
+  const elegirProducto = (p: Producto) => { alElegir(p); cambiarVista('asignar') }
   const cargarHistorial = async () => {
     try {
       const response = await fetch('/api/ubicaciones?vista=historial', { headers: await encabezadosUbicaciones(), cache: 'no-store' })
@@ -128,15 +129,10 @@ export default function AdministrarUbicaciones({ panel, indice, productos, produ
   </>
 
   const vistaAsignar = () => <>
-    <label className="fl-ubi-buscador"><input type="search" value={busqueda} onChange={(e) => setBusqueda(e.target.value)} placeholder="Busca el producto por nombre, código o medida" /></label>
-    <div className="fl-ubi-chips">{candidatos.map(({ producto: p, asignaciones }) => <button key={p.id} type="button" className={producto?.id === p.id ? 'activo' : ''} onClick={() => elegirProducto(p)}>{p.codigo} · {p.nombre}{asignaciones.length ? ` (${asignaciones.length} ubic.)` : ''}</button>)}</div>
+    <AsignarPorCompartimento panel={panel} indice={indice} productos={productos} productosPorId={productosPorId} operar={operar} productoInicial={producto} onProducto={alElegir} />
     {producto && <div className="fl-ubi-form">
       <h3>{producto.nombre} <small>{producto.codigo}</small></h3>
       <p className="ancho fl-ubi-nota">Ubicaciones actuales: {(indice.porProducto.get(producto.id) || []).map((a) => `${textoRuta(indice, a.ubicacion_id)} (${ETIQUETA_ROL[a.rol]})`).join(', ') || 'ninguna'}</p>
-      <label>Ubicación<select value={destino.ubicacionId} onChange={(e) => setDestino({ ...destino, ubicacionId: e.target.value })}><option value="">Elige…</option>{activas.map(opcionUbicacion)}</select></label>
-      <label>Papel<select value={destino.rol} onChange={(e) => setDestino({ ...destino, rol: e.target.value as RolUbicacion })}>{(Object.keys(ETIQUETA_ROL) as RolUbicacion[]).map((r) => <option key={r} value={r}>{ETIQUETA_ROL[r]}</option>)}</select></label>
-      <label className="ancho">Notas (opcional)<input maxLength={500} value={destino.notas} onChange={(e) => setDestino({ ...destino, notas: e.target.value })} placeholder="Caja 2, al fondo" /></label>
-      <div className="fl-ubi-acciones ancho"><button type="button" className="primario" disabled={!destino.ubicacionId || procesando.has(`asignar-${producto.id}`)} onClick={() => void operar(`asignar-${producto.id}`, { accion: 'asignar', productoId: producto.id, ubicacionId: destino.ubicacionId, rol: destino.rol, notas: destino.notas.trim() || null }, 'Producto asignado. El inventario no cambia.')}>Asignar</button></div>
       <label className="ancho">Palabras alternativas / como le dicen los clientes<textarea rows={2} maxLength={500} value={alias} onChange={(e) => setAlias(e.target.value)} placeholder="cable de clutch, chicotito" /></label>
       <div className="fl-ubi-acciones ancho"><button type="button" disabled={procesando.has(`alias-${producto.id}`)} onClick={() => void operar(`alias-${producto.id}`, { accion: 'alias', productoId: producto.id, palabras: alias }, 'Palabras guardadas.')}>Guardar palabras</button></div>
     </div>}
@@ -147,7 +143,7 @@ export default function AdministrarUbicaciones({ panel, indice, productos, produ
       {sinUbicacion.slice(0, 80).map((p) => <button key={p.id} type="button" className="fl-ubi-fila" onClick={() => elegirProducto(p)}><div><strong>{p.nombre}</strong><small>{p.codigo} · Registrado: {Number(p.stock) || 0}{p.ubicacion?.trim() ? ` · Nota anterior: ${p.ubicacion}` : ''}</small></div></button>)}
       {sinUbicacion.length > 80 && <p className="fl-ubi-nota">Mostrando 80; usa «Asignar productos» para buscar el resto.</p>}</div>
     <div className="fl-ubi-lista"><h3>Ubicaciones vacías ({vacias.length})</h3>
-      {vacias.map((u) => <button key={u.id} type="button" className="fl-ubi-fila" onClick={() => { setSeleccion(u.id); setVista('ubicaciones') }}><div><strong>{textoRuta(indice, u.id)}</strong><small>{u.nombre}</small></div></button>)}</div>
+      {vacias.map((u) => <button key={u.id} type="button" className="fl-ubi-fila" onClick={() => { setSeleccion(u.id); cambiarVista('ubicaciones') }}><div><strong>{textoRuta(indice, u.id)}</strong><small>{u.nombre}</small></div></button>)}</div>
   </div>
 
   const vistaReportes = () => <div className="fl-ubi-lista">
@@ -172,8 +168,8 @@ export default function AdministrarUbicaciones({ panel, indice, productos, produ
   const vistas: [Vista, string][] = [['ubicaciones', 'Ubicaciones'], ['importar', 'Importar Sweet Home 3D'], ['nombres', `Organizar nombres${provisionales ? ` (${provisionales})` : ''}`], ['asignar', 'Asignar productos'], ['pendientes', `Pendientes (${sinUbicacion.length})`], ['reportes', `Reportes (${panel.reportes.filter((r) => r.estado === 'ABIERTO').length})`], ['historial', 'Historial']]
   return <section className="fl-ubi-seccion fl-ubi-admin">
     <p className="fl-ubi-nota">Sólo KIKEADMIN. Organizar ubicaciones nunca cambia precios ni existencias.</p>
-    <nav className="fl-ubi-subtabs">{vistas.map(([v, t]) => <button key={v} type="button" className={vista === v ? 'activo' : ''} onClick={() => setVista(v)}>{t}</button>)}</nav>
-    {provisionales > 0 && vista !== 'nombres' && <p className="fl-ubi-aviso" role="status">{provisionales} ubicación(es) con código provisional (C-…/M-…). <button type="button" onClick={() => setVista('nombres')}>Organizar nombres automáticamente</button></p>}
+    <nav className="fl-ubi-subtabs">{vistas.map(([v, t]) => <button key={v} type="button" className={vista === v ? 'activo' : ''} onClick={() => cambiarVista(v)}>{t}</button>)}</nav>
+    {provisionales > 0 && vista !== 'nombres' && <p className="fl-ubi-aviso" role="status">{provisionales} ubicación(es) con código provisional (C-…/M-…). <button type="button" onClick={() => cambiarVista('nombres')}>Organizar nombres automáticamente</button></p>}
     {vista === 'ubicaciones' && vistaUbicaciones()}
     {vista === 'importar' && <ImportarSh3d panel={panel} productos={productos} onRecargar={onRecargar} />}
     {vista === 'nombres' && <OrganizarNombres ubicaciones={panel.ubicaciones} onRecargar={onRecargar} />}

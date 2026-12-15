@@ -1812,4 +1812,22 @@ body:has(.fl-mapa.editando) .fl-global-cart{visibility:hidden}
 .fl-ubi-agregar-elegido{display:grid;gap:8px;padding:10px;background:var(--fl-gray-100);border-radius:10px}.fl-ubi-agregar-elegido>div{display:grid}.fl-ubi-agregar-elegido fieldset{display:flex;flex-wrap:wrap;gap:12px;margin:0;padding:8px;border:1px solid var(--fl-gray-300);border-radius:8px}
 .fl-ubi-agregar-elegido fieldset label{display:flex;align-items:center;gap:6px;min-height:40px}.fl-ubi-agregar-elegido input[type=radio]{width:22px;height:22px}
 .fl-ubi-agregar-guardados{display:grid;gap:4px;margin:0;padding:8px 10px;list-style:none;background:#e7f6ec;border-radius:10px;font-weight:700}.fl-ubi-agregar-guardados li{display:flex;align-items:center;gap:6px}.fl-ubi-agregar-guardados svg{flex:none;width:18px;height:18px;color:#1d7a3a}
+/* FAST LOOK 3D · «Asignar productos» por compartimento: en computadora mapa y descripción a la vez; en el teléfono las flechas y el selector quedan fijos arriba sin tapar el formulario. */
+.fl-asig{display:grid;gap:10px}
+body:has(.fl-asig) .fl-global-cart{visibility:hidden}
+.fl-asig-modos{display:flex;gap:6px}.fl-asig-modos button{flex:1;min-height:44px;font:inherit;font-weight:800;background:#fff;border:1px solid var(--fl-gray-500);border-radius:10px;cursor:pointer}.fl-asig-modos button.activo{color:#fff;background:var(--fl-red);border-color:var(--fl-red)}
+.fl-asig-nav{display:grid;grid-template-columns:72px minmax(0,1fr) 72px;gap:8px;align-items:center;padding:10px;background:#fff;border:1px solid var(--fl-gray-300);border-radius:14px}
+.fl-asig-flecha{display:grid;place-items:center;height:76px;color:#fff;background:var(--fl-black);border:0;border-radius:12px;cursor:pointer}.fl-asig-flecha svg{width:44px;height:44px}.fl-asig-flecha:disabled{color:var(--fl-gray-700);background:var(--fl-gray-300);cursor:not-allowed}
+.fl-asig-selector{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:6px;text-align:center}.fl-asig-selector strong{grid-column:1/-1}
+.fl-asig-selector input,.fl-asig-selector select{min-width:0;min-height:44px;padding:6px 8px;border:1px solid var(--fl-gray-500);border-radius:10px;font:inherit;font-size:16px}
+.fl-asig-cuerpo{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:12px;align-items:start}
+.fl-asig-mapas{position:sticky;top:calc(var(--fl-header-height) + 8px);display:grid;gap:8px}
+.fl-asig-escena{height:48vh;min-height:320px}
+.fl-asig-minimapa{position:relative;height:280px;overflow:hidden;background:#f4f5f7;border:1px solid var(--fl-gray-300);border-radius:12px}.fl-asig-minimapa.solo{height:56vh;min-height:360px}
+.fl-asig-vista{position:absolute;top:8px;right:8px;display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:8px 12px;color:#fff;background:rgba(15,15,15,.85);border:0;border-radius:10px;font:inherit;font-weight:800;cursor:pointer}.fl-asig-vista svg{width:18px;height:18px}
+.fl-asig-panel{display:grid;gap:8px;padding:12px;background:#fff;border:1px solid var(--fl-gray-300);border-radius:14px}.fl-asig-panel h3,.fl-asig-panel h4{margin:0}
+.fl-asig-datos{display:grid;gap:6px;margin:0}.fl-asig-datos>div{display:grid;grid-template-columns:110px minmax(0,1fr);gap:6px}.fl-asig-datos dt{color:var(--fl-gray-700);font-weight:800}.fl-asig-datos dd{margin:0}
+@media(max-width:900px){.fl-asig-cuerpo{grid-template-columns:minmax(0,1fr)}.fl-asig-mapas{position:static}.fl-mapa-escena.fl-asig-escena{height:36vh;min-height:230px}.fl-asig-minimapa{height:220px}.fl-asig-minimapa.solo{height:42vh;min-height:260px}
+.fl-asig-nav{position:sticky;top:var(--fl-header-height);z-index:6;grid-template-columns:50px minmax(0,1fr) 50px;padding:6px;box-shadow:0 4px 12px rgba(0,0,0,.14)}.fl-asig-flecha{height:60px}.fl-asig-flecha svg{width:36px;height:36px}.fl-asig-selector input,.fl-asig-selector select{min-height:40px}.fl-asig-selector strong{font-size:.9rem}
+.fl-asig-panel input,.fl-asig-panel select,.fl-asig-panel button{scroll-margin-top:calc(var(--fl-header-height) + 120px)}}
 @media(max-width:900px){.fl-mapa-cuerpo{grid-template-columns:minmax(0,1fr)}.fl-mapa-escena{height:62vh;min-height:360px}.fl-mapa-panel{max-height:none}.fl-mapa-modos button{padding:8px 10px;font-size:.85rem}}

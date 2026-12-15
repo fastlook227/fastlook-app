@@ -114,6 +114,13 @@ export function esquinasMueble(m: Pick<MuebleSh3d, 'x' | 'y' | 'ancho' | 'profun
 }
 
 export interface Limites { minX: number; maxX: number; minY: number; maxY: number }
+/** Encuadre del plano alrededor de un objeto (p. ej. el mueble del compartimento): con margen y al menos `minimo` cm por lado. */
+export function encuadreObjeto(m: Pick<MuebleSh3d, 'x' | 'y' | 'ancho' | 'profundo' | 'angulo'>, minimo = 320): Limites {
+  const e = esquinasMueble(m), xs = e.map((p) => p[0]), ys = e.map((p) => p[1])
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2
+  const medio = Math.max(minimo, Math.max(...xs) - Math.min(...xs) + 120, Math.max(...ys) - Math.min(...ys) + 120) / 2
+  return { minX: cx - medio, maxX: cx + medio, minY: cy - medio, maxY: cy + medio }
+}
 export function limitesDistribucion(d: Pick<DistribucionMapa, 'muebles' | 'paredes'>): Limites {
   const xs: number[] = [], ys: number[] = []
   for (const p of d.paredes) { xs.push(p.x1, p.x2); ys.push(p.y1, p.y2) }

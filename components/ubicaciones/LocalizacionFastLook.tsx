@@ -173,7 +173,7 @@ export default function LocalizacionFastLook({ productos, onAgregar, onIrAVenta,
   </section>
 
   const pestana = (id: Seccion, Icono: typeof Search, texto: string, extra?: React.ReactNode) =>
-    <button type="button" className={seccion === id ? 'activo' : ''} onClick={() => setSeccion(id)}><Icono /> {texto}{extra}</button>
+    <button type="button" className={seccion === id ? 'activo' : ''} onClick={() => { setSeccion(id); setError('') }}><Icono /> {texto}{extra}</button>
   const esAdmin = !!panel?.es_kikeadmin
   return <div className="fl-ubi">
     <header className="fl-ubi-header"><div><span>FAST LOOK 3D</span><h1>¿Dónde está?</h1></div>

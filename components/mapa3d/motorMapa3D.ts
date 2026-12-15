@@ -29,6 +29,8 @@ export interface OpcionesMotor {
 export interface MotorMapa {
   modo: (modo: ModoMapa) => void
   enfocar: (objetoId: string | null, punto?: [number, number, number] | null) => void
+  /** Vuelve a la vista aérea inicial (toda la tienda) sin quitar el resaltado. */
+  general: () => void
   caminarA: (objetoId: string) => boolean
   marcadores: (lista: MarcadorMapa[]) => void
   mover: (adelante: number, lateral: number) => void
@@ -248,6 +250,7 @@ export function crearMotorMapa(contenedor: HTMLElement, o: OpcionesMotor): Motor
   const camaraAerea = new THREE.PerspectiveCamera(50, 1, 10, 50000)
   const aerea = d.camaras.aerea
   camaraAerea.position.copy(aerea ? new THREE.Vector3(aerea.x, aerea.z, aerea.y) : centro.clone().add(new THREE.Vector3(0, 1200, 900)))
+  const posicionGeneral = camaraAerea.position.clone()
   const controles = new OrbitControls(camaraAerea, renderer.domElement)
   controles.target.copy(centro)
   controles.enableDamping = true
@@ -531,6 +534,10 @@ export function crearMotorMapa(contenedor: HTMLElement, o: OpcionesMotor): Motor
   return {
     modo: fijarModo,
     enfocar,
+    general: () => {
+      animacionFoco = { desde: camaraAerea.position.clone(), hasta: posicionGeneral.clone(), objetivoDesde: controles.target.clone(), objetivoHasta: centro.clone(), t: 0 }
+      pedirRender()
+    },
     caminarA: (objetoId) => {
       const m = d.muebles.find((x) => x.id === objetoId)
       if (!m) return false

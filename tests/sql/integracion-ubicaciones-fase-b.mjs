@@ -338,6 +338,13 @@ test('nombres automáticos de las 127 + 28 con las funciones reales: vista previ
   assert.equal(cuentaProvisionales(despues.ubicaciones.filter((u) => objetos.some((o) => o.id === u.referencia_3d?.objeto_id))), 0, 'ninguna del mapa queda provisional (las de objetos que ya no están en el mapa no tienen posición: se dejan)')
   // Repetir no propone nada; la vista previa vieja choca con la versión y no pisa lo nuevo.
   assert.deepEqual(proponerNombres(despues.ubicaciones, objetos), [])
+  // «Asignar productos»: las 127 en orden físico, las 28 independientes al final y cada V1 de A1 a C9.
+  const { recorridoCompartimentos } = await import('../../utils/nombresUbicaciones.ts')
+  const { pasos, sinVinculo } = recorridoCompartimentos(despues.ubicaciones, objetos)
+  assert.equal(pasos.length, 127); assert.equal(sinVinculo.filter((x) => objetos.some((o) => o.id === x.referencia_3d?.objeto_id)).length, 0)
+  assert.ok(pasos.slice(-28).every((p) => p.muebleId === null) && pasos.slice(0, -28).every((p) => p.muebleId), 'independientes al final')
+  const ordenV1 = pasos.filter((p) => despues.ubicaciones.find((x) => x.id === p.muebleId)?.codigo === 'V1').map((p) => p.ubicacion.codigo).filter((c) => /^V1-[ABC]\d$/.test(c))
+  assert.deepEqual(ordenV1, [...ordenV1].sort(), JSON.stringify(ordenV1))
   assert.match((await aplicar(ops.slice(0, 1))).error, /Alguien más la modificó/)
   // Reimportar el mismo modelo (o con objetos movidos) no duplica ni cambia códigos.
   assert.equal((await reimportar()).length, 0, 'reimportar = 0')

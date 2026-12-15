@@ -7,7 +7,7 @@ import { crearMotorMapa, type MarcadorMapa, type ModoMapa, type MotorMapa } from
 import type { DistribucionMapa, MuebleSh3d } from '@/utils/mapa3d'
 import { RUTA_MAPA_3D, SIN_PUNTO_ACCESIBLE } from '@/utils/mapa3d'
 
-export interface SolicitudMapa { tipo: 'enfocar' | 'caminar' | 'modo'; objetoId?: string | null; punto?: [number, number, number] | null; modo?: ModoMapa; n: number }
+export interface SolicitudMapa { tipo: 'enfocar' | 'caminar' | 'modo' | 'general'; objetoId?: string | null; punto?: [number, number, number] | null; modo?: ModoMapa; n: number }
 interface Props {
   distribucion: DistribucionMapa
   /** Sesión para descargar los modelos (no son públicos). */
@@ -79,6 +79,7 @@ export default function VisorMapa3D({ distribucion, encabezados, solicitud, marc
     if (solicitud.tipo === 'modo' && solicitud.modo) m.modo(solicitud.modo)
     if (solicitud.tipo === 'caminar' && solicitud.objetoId) { if (m.caminarA(solicitud.objetoId)) contenedor.current?.focus({ preventScroll: true }); else callbacks.current.onAviso(`${SIN_PUNTO_ACCESIBLE}.`) }
     if (solicitud.tipo === 'enfocar') { m.modo('aerea'); m.enfocar(solicitud.objetoId ?? null, solicitud.punto ?? null) }
+    if (solicitud.tipo === 'general') { m.modo('aerea'); m.general() }
   }, [solicitud, listo])
 
   return <div className="fl-mapa-visor">

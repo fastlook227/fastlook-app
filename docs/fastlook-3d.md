@@ -62,6 +62,10 @@ Sólo cambia el código si es provisional y el nombre si sigue siendo el automá
 
 **Publicar el dibujo:** las cajas aparecen en el mapa cuando se regenera y se publica: `python scripts/preparar_mapa_3d.py mapa-fastlook/fastlookmodel1COMPARTIMIENTOS.sh3d` (convierte `FL_COMPARTIMENTO` en `VOLUMEN`).
 
+**Asignar productos por compartimento (KIKEADMIN → Administrar → «Asignar productos»):** recorrido con flechas grandes, «Compartimento N de M» y selector con búsqueda, sincronizados con el 3D (enfoca y resalta la caja) y con el minimapa (el plano 2D; tocar un compartimento lo elige, tocar un mueble elige su primero). Orden físico, nunca el de creación (`recorridoCompartimentos`, mismos criterios que los códigos): muebles en orden de planta, dentro de cada uno filas de arriba a abajo y columnas de izquierda a derecha; las 28 independientes al final. Modos «Toda la tienda» (127) y «Por mueble». Las flechas se detienen en el primero y el último (no dan la vuelta). Navegar no guarda nada: el producto elegido se conserva y sólo se asigna con «Asignar «producto» a CÓDIGO» (el mismo formulario del Mapa 3D, `accion: 'asignar'`). Un compartimento sin objeto en el modelo publicado no se recorre: se lista en rojo para vincularlo en «Corrección avanzada». «Pendientes» y «Reportes → Corregir» abren esta vista con el producto preseleccionado; «Palabras alternativas» sigue debajo.
+
+**Mensaje «Mueve o quita primero los productos de esta ubicación»:** lo genera la base (`cambiar_estado_ubicacion`, TIENE_PRODUCTOS) al pulsar «Desactivar» en una ubicación con productos. La validación se mantiene; el aviso ya no se queda en pantalla al cambiar de pestaña o de vista.
+
 ## Fase B — operaciones (SQL listo, sin instalar)
 
 `fastlook_ubicaciones_fase_b.sql` (requiere la Fase A): vínculo 3D, «Llegó mercancía» (`registrar_acomodo`, no cambia existencias), nuevos tipos de reporte y solicitudes de búsqueda (una persona por tarea, evidencia, revisión de KIKEADMIN). Sin instalar, la app muestra el mapa y la búsqueda y avisa que lo demás no está disponible.

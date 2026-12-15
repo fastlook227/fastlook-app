@@ -14,20 +14,29 @@ interface Props {
   /** Ubicaciones donde se puede guardar (el mueble y lo que contiene). */
   destinos: Ubicacion[]
   destinoInicial?: string | null
+  /** «Asignar productos»: el destino lo decide el recorrido de compartimentos (sin selector). Cambiarlo no guarda nada y conserva el producto. */
+  destinoFijo?: string
+  productoInicial?: Producto | null
+  abiertoInicial?: boolean
+  onProducto?: (producto: Producto | null) => void
   operar: OperarUbicaciones
 }
 
 /**
- * Registro rápido de KIKEADMIN: compartimento → buscar o escanear → producto existente → «Guardar ubicación».
+ * Registro rápido de KIKEADMIN: compartimento → buscar o escanear → producto existente → «Asignar <producto> a <código>» (siempre a mano).
  * Las ubicaciones no se crean aquí: vienen de «Importar Sweet Home 3D».
  * Sólo asocia productos que ya existen a una ubicación (RPC asignar, que no duplica): no crea productos ni toca stock, precios o costos.
  */
-export default function AgregarProductosUbicacion({ productos, indice, destinos, destinoInicial, operar }: Props) {
-  const [abierto, setAbierto] = useState(false)
-  const [destino, setDestino] = useState<string>(() => destinoInicial && destinos.some((d) => d.id === destinoInicial) ? destinoInicial : destinos[0]?.id ?? '')
+export default function AgregarProductosUbicacion({ productos, indice, destinos, destinoInicial, destinoFijo, productoInicial, abiertoInicial, onProducto, operar }: Props) {
+  const [abierto, setAbierto] = useState(!!abiertoInicial)
+  const [elegido, setDestino] = useState<string>(() => destinoInicial && destinos.some((d) => d.id === destinoInicial) ? destinoInicial : destinos[0]?.id ?? '')
+  const destino = destinoFijo ?? elegido
   const [consulta, setConsulta] = useState('')
-  const [producto, setProducto] = useState<Producto | null>(null)
-  const [rol, setRol] = useState<RolUbicacion>('PRINCIPAL')
+  const [producto, setProducto] = useState<Producto | null>(productoInicial ?? null)
+  const [rol, setRol] = useState<RolUbicacion>(() => productoInicial && destino ? rolSugerido(indice, productoInicial.id, destino) : 'PRINCIPAL')
+  // Al avanzar a otro compartimento el producto se queda y sólo se vuelve a sugerir su papel ahí.
+  const [destinoPrevio, setDestinoPrevio] = useState(destino)
+  if (destinoPrevio !== destino) { setDestinoPrevio(destino); if (producto) setRol(rolSugerido(indice, producto.id, destino)) }
   const [escaner, setEscaner] = useState(false)
   const [guardados, setGuardados] = useState<{ clave: string; texto: string }[]>([])
   const buscador = useRef<HTMLInputElement>(null)
@@ -36,10 +45,10 @@ export default function AgregarProductosUbicacion({ productos, indice, destinos,
   const codigoDe = (id: string) => indice.porId.get(id)?.codigo ?? ''
   const destinoValido = !!destino && destinos.some((d) => d.id === destino)
 
-  const elegir = (p: Producto) => { setProducto(p); setRol(rolSugerido(indice, p.id, destino)); setConsulta('') }
+  const elegir = (p: Producto) => { setProducto(p); onProducto?.(p); setRol(rolSugerido(indice, p.id, destino)); setConsulta('') }
   const exacto = (codigo: string) => { const c = codigo.trim(); return c ? productos.find((p) => !p.archivado && (p.codigo_barras === c || p.codigo === c)) : undefined }
   const alEscanear = (codigo: string) => { setEscaner(false); const p = exacto(codigo); if (p) elegir(p); else setConsulta(codigo.trim()) }
-  const reiniciar = () => { setProducto(null); setConsulta(''); requestAnimationFrame(() => buscador.current?.focus()) }
+  const reiniciar = () => { setProducto(null); onProducto?.(null); setConsulta(''); requestAnimationFrame(() => buscador.current?.focus()) }
 
   const guardar = async () => {
     if (!producto || !destinoValido) return
@@ -60,10 +69,10 @@ export default function AgregarProductosUbicacion({ productos, indice, destinos,
     <header><strong>Agregar producto</strong><button type="button" aria-label="Cerrar" onClick={() => setAbierto(false)}><X /></button></header>
 
     {!destinos.length ? <p className="fl-ubi-nota">Este objeto todavía no tiene ubicación registrada. Se registra con «Importar Sweet Home 3D».</p> : <>
-      <label className="fl-ubi-agregar-destino">1. Guardar en
+      {destinoFijo ? <p className="fl-ubi-agregar-destino">1. Guardar en {textoRuta(indice, destinoFijo)} · {indice.porId.get(destinoFijo)?.nombre}</p> : <label className="fl-ubi-agregar-destino">1. Guardar en
         <select value={destino} onChange={(e) => { setDestino(e.target.value); if (producto) setRol(rolSugerido(indice, producto.id, e.target.value)) }}>
           {destinos.map((u) => <option key={u.id} value={u.id}>{textoRuta(indice, u.id)} · {u.nombre}</option>)}
-        </select></label>
+        </select></label>}
 
       {!producto ? <>
         <div className="fl-ubi-fila-buscar">
@@ -87,7 +96,7 @@ export default function AgregarProductosUbicacion({ productos, indice, destinos,
         {rol === 'PRINCIPAL' && principalOtra && <p className="fl-ubi-nota">Su principal actual es {codigoDe(principalOtra.ubicacion_id)}: pasará a secundaria.</p>}
         {yaAqui && <p className="fl-ubi-nota">Ya está registrado aquí como {ETIQUETA_ROL[yaAqui.rol].toLowerCase()}. Guardar sólo cambia su papel; no se duplica.</p>}
         <div className="fl-ubi-acciones">
-          <button type="button" className="primario" disabled={!destinoValido || (!!yaAqui && yaAqui.rol === rol)} onClick={() => void guardar()}><CheckCircle2 /> Guardar ubicación</button>
+          <button type="button" className="primario" disabled={!destinoValido || (!!yaAqui && yaAqui.rol === rol)} onClick={() => void guardar()}><CheckCircle2 /> Asignar «{producto.nombre}» a {codigoDe(destino)}</button>
           <button type="button" onClick={reiniciar}>Elegir otro</button>
         </div>
       </div>}

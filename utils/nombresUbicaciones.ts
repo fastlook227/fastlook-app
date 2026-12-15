@@ -31,7 +31,7 @@ export function prefijoMueble(nombreSh3d: string): string {
 }
 
 /** Nombre de una fila: con 2 o 3 filas superior/medio/inferior; con más, la de arriba y la de abajo con nombre y las de en medio por letra. */
-const nombreFila = (fila: number, filas: number) => {
+export const nombreFila = (fila: number, filas: number) => {
   if (filas === 1) return ''
   if (fila === 0) return 'superior'
   if (fila === filas - 1) return 'inferior'
@@ -55,6 +55,10 @@ export function distribucionCompartimentos(cajas: ObjetoPlano[], marco: Pick<Obj
   filas.forEach((f, i) => [...f].sort((p, q) => lateral(p) - lateral(q) || p.id.localeCompare(q.id)).forEach((c, j) => r.set(c.id, { fila: i, columna: j + 1, filas: filas.length })))
   return r
 }
+
+// Orden de planta (de arriba hacia abajo del plano y de izquierda a derecha): muebles por cm; ubicaciones sueltas por franjas de 10 cm.
+const plantaMueble = (a: ObjetoPlano, b: ObjetoPlano) => Math.round(a.y) - Math.round(b.y) || Math.round(a.x) - Math.round(b.x)
+const plantaSuelta = (a: ObjetoPlano, b: ObjetoPlano) => Math.round(a.y / 10) - Math.round(b.y / 10) || a.x - b.x
 
 /**
  * Propuestas para lo importado con nombre/código provisional (C-…/M-…, «Compartimento sin nombre» o el nombre del modelo).
@@ -83,10 +87,7 @@ export function proponerNombres(ubicaciones: Ubicacion[], objetos: ObjetoPlano[]
 
   // 1. Muebles: el código final de cada uno (propuesto o el que ya tiene) sirve de prefijo a sus compartimentos.
   const codigoFinal = new Map<string, string>()
-  const muebles = activas.filter((u) => u.tipo !== 'COMPARTIMENTO').sort((a, b) => {
-    const oa = porObjeto.get(objetoDe(a)!)!, ob = porObjeto.get(objetoDe(b)!)!
-    return Math.round(oa.y) - Math.round(ob.y) || Math.round(oa.x) - Math.round(ob.x) || a.id.localeCompare(b.id)
-  })
+  const muebles = activas.filter((u) => u.tipo !== 'COMPARTIMENTO').sort((a, b) => plantaMueble(porObjeto.get(objetoDe(a)!)!, porObjeto.get(objetoDe(b)!)!) || a.id.localeCompare(b.id))
   const porPrefijo = new Map<string, Ubicacion[]>()
   for (const u of muebles) {
     if (!esCodigoProvisional(u.codigo)) { codigoFinal.set(u.id, u.codigo); continue }
@@ -119,10 +120,7 @@ export function proponerNombres(ubicaciones: Ubicacion[], objetos: ObjetoPlano[]
   }
 
   // 3. Independientes: IND-001, IND-002… en orden de planta (de arriba hacia abajo y de izquierda a derecha). Los números ya usados se saltan.
-  const enPlanta = [...independientes].sort((a, b) => {
-    const oa = porObjeto.get(objetoDe(a)!)!, ob = porObjeto.get(objetoDe(b)!)!
-    return Math.round(oa.y / 10) - Math.round(ob.y / 10) || oa.x - ob.x || a.id.localeCompare(b.id)
-  })
+  const enPlanta = [...independientes].sort((a, b) => plantaSuelta(porObjeto.get(objetoDe(a)!)!, porObjeto.get(objetoDe(b)!)!) || a.id.localeCompare(b.id))
   let n = 0
   for (const u of enPlanta) {
     if (!esCodigoProvisional(u.codigo)) continue
@@ -132,6 +130,40 @@ export function proponerNombres(ubicaciones: Ubicacion[], objetos: ObjetoPlano[]
     proponer(u, codigo, u.nombre === NOMBRE_SIN_ASIGNAR ? `Ubicación independiente ${n}` : u.nombre, 'Independientes')
   }
   return propuestas
+}
+
+/** Un paso del recorrido de «Asignar productos»: un compartimento con vínculo válido al modelo 3D. */
+export interface PasoRecorrido { ubicacion: Ubicacion; objetoId: string; muebleId: string | null; fila: number; filas: number; columna: number }
+
+/**
+ * Recorrido físico de los compartimentos activos (nunca el orden de creación en Supabase): mueble por mueble en orden de planta,
+ * dentro de cada uno de arriba hacia abajo y de izquierda a derecha visto desde su frente (igual que los códigos V1-A1…),
+ * y al final las ubicaciones independientes. Lo que no tiene objeto en el modelo publicado queda en sinVinculo (no se recorre).
+ */
+export function recorridoCompartimentos(ubicaciones: Ubicacion[], objetos: ObjetoPlano[]): { pasos: PasoRecorrido[]; sinVinculo: Ubicacion[] } {
+  const porObjeto = new Map(objetos.map((o) => [o.id, o]))
+  const porId = new Map(ubicaciones.map((u) => [u.id, u]))
+  const compartimentos = ubicaciones.filter((u) => u.activa && u.tipo === 'COMPARTIMENTO')
+  const sinVinculo = compartimentos.filter((u) => !porObjeto.has(objetoDe(u) ?? ''))
+  const grupos = new Map<string | null, Ubicacion[]>()
+  for (const u of compartimentos) if (porObjeto.has(objetoDe(u) ?? '')) grupos.set(u.padre_id, [...(grupos.get(u.padre_id) ?? []), u])
+  const marcoDe = (padreId: string | null) => { const p = padreId ? porId.get(padreId) : undefined; return p && objetoDe(p) ? porObjeto.get(objetoDe(p)!) ?? null : null }
+  // Un mueble sin objeto en el plano va después de los que sí lo tienen (por código); las independientes, siempre al final.
+  const muebles = [...grupos.keys()].filter((k): k is string => k !== null).sort((a, b) => {
+    const ma = marcoDe(a), mb = marcoDe(b)
+    return (ma && mb ? plantaMueble(ma, mb) : Number(!ma) - Number(!mb)) || (porId.get(a)?.codigo ?? '').localeCompare(porId.get(b)?.codigo ?? '') || a.localeCompare(b)
+  })
+  const pasos: PasoRecorrido[] = []
+  for (const padreId of muebles) {
+    const lista = grupos.get(padreId)!
+    const lugar = distribucionCompartimentos(lista.map((u) => porObjeto.get(objetoDe(u)!)!), marcoDe(padreId))
+    lista.map((u) => ({ u, l: lugar.get(objetoDe(u)!)! })).sort((a, b) => a.l.fila - b.l.fila || a.l.columna - b.l.columna)
+      .forEach(({ u, l }) => pasos.push({ ubicacion: u, objetoId: objetoDe(u)!, muebleId: padreId, ...l }))
+  }
+  const independientes = [...(grupos.get(null) ?? [])]
+  independientes.sort((a, b) => plantaSuelta(porObjeto.get(objetoDe(a)!)!, porObjeto.get(objetoDe(b)!)!) || a.id.localeCompare(b.id))
+    .forEach((u, i) => pasos.push({ ubicacion: u, objetoId: objetoDe(u)!, muebleId: null, fila: 0, filas: 1, columna: i + 1 }))
+  return { pasos, sinVinculo }
 }
 
 /** ¿Quedan ubicaciones importadas con código provisional? (para ofrecer «Organizar nombres automáticamente»). */
