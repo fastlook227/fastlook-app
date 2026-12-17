@@ -21,5 +21,23 @@ export const obtenerTiposProducto = (tiposReales: Array<string | null | undefine
     const clave = claveSemanticaTipoProducto(normalizado)
     if (!porClave.has(clave)) porClave.set(clave, normalizado)
   })
-  return [...porClave.values()].sort((a, b) => a.localeCompare(b, 'es-MX'))
+  return [...puntosDeOrden(porClave.values())]
+}
+
+const puntosDeOrden = (valores: Iterable<string>) => [...valores].sort((a, b) => a.localeCompare(b, 'es-MX'))
+
+/**
+ * Filtra la lista de tipos por una consulta libre (acento-insensible, mayúsculas-insensible).
+ * Siempre conserva al principio el valor `seleccionado` aunque no case con el filtro, para que
+ * el usuario no pierda la opción que ya tenía elegida en el `<select>`. Si la consulta está
+ * vacía devuelve la lista intacta.
+ */
+export const filtrarTiposProducto = (tipos: readonly string[], consulta: string, seleccionado?: string | null) => {
+  const q = consulta.trim()
+  if (!q) return [...tipos]
+  const clave = claveSemanticaTipoProducto(q).toLowerCase()
+  const coincide = (tipo: string) => claveSemanticaTipoProducto(tipo).toLowerCase().includes(clave)
+  const resto = tipos.filter((t) => coincide(t))
+  if (seleccionado && !resto.includes(seleccionado) && tipos.includes(seleccionado)) return [seleccionado, ...resto]
+  return resto
 }

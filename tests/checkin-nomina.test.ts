@@ -82,3 +82,41 @@ test('el filtro de nómina abre en el día de hoy (hora de México) e incluye el
   assert.match(sql, /a\.fecha between p_desde and p_hasta/)
   assert.match(sql, /t\.fecha between p_desde and p_hasta/)
 })
+
+// Pausas fase 4: la UI ofrece modales de confirmación, botones Pausar/Reanudar y expone las cifras de pausas.
+const modal = readFileSync(new URL('../components/checkin/ConfirmarAccionCheckin.tsx', import.meta.url), 'utf8')
+const fase4 = readFileSync(new URL('../fastlook_fase4_pausas_checkin.sql', import.meta.url), 'utf8')
+
+test('entrada y salida requieren confirmación explícita antes del RPC', () => {
+  assert.match(vista, /ConfirmarAccionCheckin/)
+  assert.match(vista, /setConfirmacion\(\{ empleado, accion: 'entrada' \}\)/)
+  assert.match(vista, /setConfirmacion\(\{ empleado, accion: 'salida' \}\)/)
+  assert.match(modal, /role="dialog" aria-modal="true"/)
+})
+
+test('Pausar jornada aparece sólo trabajando y sin pausa activa; Reanudar sólo con pausa activa', () => {
+  assert.match(vista, /trabajando && !pausaActiva && <button[^>]*fl-checkin-pausa-btn[\s\S]*Pausar jornada/)
+  assert.match(vista, /pausaActiva && <>[\s\S]*Reanudar jornada[\s\S]*Reanudar y registrar salida/)
+  assert.match(vista, /accion === 'salida' && !pausaActiva/)
+})
+
+test('la UI muestra pausas: badge, lista de hoy y «Horas efectivas pagadas»', () => {
+  assert.match(vista, /En pausa desde/)
+  assert.match(vista, /Pausas de hoy \(/)
+  assert.match(vista, /fl-checkin-resumen-efectivas/)
+  assert.match(vista, /Horas efectivas pagadas/)
+  assert.match(vista, /Total pausas del periodo/)
+})
+
+test('el motivo de pausa es opcional y se limita a 200 caracteres', () => {
+  assert.match(vista, /value={motivoPausa}[\s\S]*slice\(0, 200\)/)
+  assert.match(vista, /p_motivo: motivoLimpio \|\| null/)
+  assert.match(fase4, /char_length\(btrim\(coalesce\(motivo, ''\)\)\) <= 200/)
+})
+
+test('el empleado sólo controla su propia jornada; KIKEADMIN conserva correcciones y pausas ajenas', () => {
+  assert.match(fase4, /SOLO_PROPIA_O_KIKEADMIN/)
+  assert.match(fase4, /cerrar_jornada_abierta_admin[\s\S]*exigir_admin_checkin/)
+  // La UI no abre controles de pausa cruzados: sólo el empleado o KIKEADMIN según su sesión.
+  assert.doesNotMatch(vista, /p_usuario_id: [^e][^m][^p][^l][^e]/)
+})

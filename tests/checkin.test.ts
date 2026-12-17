@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 // @ts-expect-error Node ejecuta TypeScript nativo y requiere la extensión explícita.
-import { accionDisponible, calcularComisionManoObra, calcularJornada, crearContenidoQrCheckIn, finSeguroJornadaAbierta, mensajeErrorCheckIn, operacionConfirmada, resolverQrCheckIn, resumirPanelCheckIn, totalPagoEstimado, validarPanelCheckIn } from '../utils/checkin.ts'
-import type { EmpleadoCheckIn } from '../types/checkin'
+import { accionDisponible, calcularComisionManoObra, calcularJornada, calcularJornadaConPausas, crearContenidoQrCheckIn, finSeguroJornadaAbierta, mensajeErrorCheckIn, operacionConfirmada, resolverQrCheckIn, resumirNominaEmpleado, resumirPanelCheckIn, resumirPausas, totalPagoEstimado, validarPanelCheckIn } from '../utils/checkin.ts'
+import type { EmpleadoCheckIn, PausaCheckIn } from '../types/checkin'
 
 const inicio = '2026-09-10T15:00:00.000Z'
 const calcularHoras = (horas: number) => calcularJornada(inicio, new Date(new Date(inicio).getTime() + horas * 3_600_000))
@@ -46,3 +46,114 @@ test('comisión pagada no puede volver a pendiente ni pagarse dos veces', () => 
 
 const correccionProduccion = readFileSync(new URL('../fastlook_fix_checkin_produccion.sql', import.meta.url), 'utf8')
 test('RPC de entrada es idempotente y preserva históricos', () => { assert.match(correccionProduccion, /'idempotente', true/); assert.match(correccionProduccion, /JORNADA_ABIERTA_EXISTENTE/); assert.doesNotMatch(correccionProduccion, /delete\s+from|truncate/i) })
+
+// ------------------------------------------------------------------
+// Pausas no remuneradas (fase 4): reglas de cálculo comprometidas con el dueño.
+// Se descuentan las pausas del total bruto antes del cap de horas normales.
+// ------------------------------------------------------------------
+
+const h = (horas: number) => new Date(new Date(inicio).getTime() + horas * 3_600_000).toISOString()
+const pausa = (idx: number, iniHoras: number, finHoras: number | null, motivo: string | null = null, cerradaPorSalida = false): PausaCheckIn =>
+  ({ id: `p${idx}`, inicio: h(iniHoras), fin: finHoras === null ? null : h(finHoras), motivo, cerrada_por_salida: cerradaPorSalida })
+
+test('sin pausas calcularJornadaConPausas iguala a calcularJornada', () => {
+  const salida = h(8)
+  const bruto = calcularJornada(inicio, salida)
+  const c = calcularJornadaConPausas(inicio, salida, [])
+  assert.equal(c.minutosNormales, bruto.minutosNormales)
+  assert.equal(c.minutosExtra, bruto.minutosExtra)
+  assert.equal(c.pagoTotalCentavos, bruto.pagoTotalCentavos)
+  assert.equal(c.minutosPausados, 0)
+  assert.equal(c.minutosEfectivos, bruto.minutosTrabajados)
+})
+
+test('canónico del dueño: 10h brutas, 1h pausa = 9h efectivas = 8 normales + 1 extra = $280 + $45', () => {
+  const r = calcularJornadaConPausas(inicio, h(10), [pausa(1, 4, 5, 'comida')])
+  assert.equal(r.minutosBrutos, 600)
+  assert.equal(r.minutosPausados, 60)
+  assert.equal(r.minutosEfectivos, 540)
+  assert.equal(r.minutosNormales, 480)
+  assert.equal(r.minutosExtra, 60)
+  assert.equal(r.pagoNormalCentavos, 28000)
+  assert.equal(r.pagoExtraCentavos, 4500)
+  assert.equal(r.pagoTotalCentavos, 32500)
+})
+
+test('8h brutas y 30min pausa: 7h30 efectivas, sólo normales (no genera extras ficticias)', () => {
+  const r = calcularJornadaConPausas(inicio, h(8), [pausa(1, 3, 3.5)])
+  assert.equal(r.minutosEfectivos, 450)
+  assert.equal(r.minutosNormales, 450)
+  assert.equal(r.minutosExtra, 0)
+  assert.equal(r.pagoTotalCentavos, Math.round((450 * 3500) / 60))
+})
+
+test('9h brutas y 30min pausa: 8h30 efectivas, extras bajan a 30min', () => {
+  const r = calcularJornadaConPausas(inicio, h(9), [pausa(1, 2, 2.5)])
+  assert.equal(r.minutosEfectivos, 510)
+  assert.equal(r.minutosNormales, 480)
+  assert.equal(r.minutosExtra, 30)
+})
+
+test('10h30 brutas y 2h30 pausa: 8h efectivas, extras 0 (dos pausas suman igual que una)', () => {
+  const r = calcularJornadaConPausas(inicio, h(10.5), [pausa(1, 2, 3), pausa(2, 5, 6.5)])
+  assert.equal(r.minutosEfectivos, 480)
+  assert.equal(r.minutosExtra, 0)
+})
+
+test('múltiples pausas suman independientemente del momento', () => {
+  const dos = calcularJornadaConPausas(inicio, h(8), [pausa(1, 1, 1 + 20/60), pausa(2, 5, 5 + 40/60)])
+  const una = calcularJornadaConPausas(inicio, h(8), [pausa(1, 3, 4)])
+  assert.equal(dos.minutosPausados, 60)
+  assert.equal(una.minutosPausados, 60)
+  assert.equal(dos.minutosEfectivos, una.minutosEfectivos)
+})
+
+test('pausa activa se proyecta con finSeguroJornadaAbierta', () => {
+  const ahora = new Date(h(6))
+  const r = resumirPausas([pausa(1, 2, null)], ahora)
+  assert.equal(r.minutosPausados, 240)
+  assert.ok(r.pausaActiva)
+  assert.equal(r.pausaActiva!.id, 'p1')
+})
+
+test('pausa que supera la jornada resulta en 0 min efectivos, sin pago negativo', () => {
+  const r = calcularJornadaConPausas(inicio, h(2), [pausa(1, 0, 3)])
+  assert.equal(r.minutosEfectivos, 0)
+  assert.equal(r.pagoTotalCentavos, 0)
+  assert.equal(r.minutosExtra, 0)
+})
+
+test('resumirNominaEmpleado sin pausas iguala al cálculo previo (histórico intacto)', () => {
+  const jornada = { id: 'j', fecha: '2026-09-10', entrada: inicio, salida: h(10), tarifa_normal: 35, tarifa_extra: 45, limite_horas_normales: 8 }
+  const r = resumirNominaEmpleado([jornada], [])
+  assert.equal(r.minutosPausados, 0)
+  assert.equal(r.pagoNormalCentavos, 28000)
+  assert.equal(r.pagoExtraCentavos, 9000)
+})
+
+test('resumirNominaEmpleado con pausas aplica el descuento (10h-1h = 8n+1e)', () => {
+  const jornada = { id: 'j', fecha: '2026-09-10', entrada: inicio, salida: h(10), tarifa_normal: 35, tarifa_extra: 45, limite_horas_normales: 8, pausas: [pausa(1, 4, 5)] }
+  const r = resumirNominaEmpleado([jornada], [])
+  assert.equal(r.minutosPausados, 60)
+  assert.equal(r.minutosNormales, 480)
+  assert.equal(r.minutosExtra, 60)
+  assert.equal(r.pagoNormalCentavos, 28000)
+  assert.equal(r.pagoExtraCentavos, 4500)
+})
+
+const fase4 = readFileSync(new URL('../fastlook_fase4_pausas_checkin.sql', import.meta.url), 'utf8')
+test('fase 4 usa lock unificado en entrada, salida, pausa, reanudar y cierre administrativo', () => {
+  const ocurrencias = fase4.match(/hashtextextended\('checkin:'/g) ?? []
+  assert.ok(ocurrencias.length >= 5, `lock unificado aparece ${ocurrencias.length} veces, se esperaban al menos 5`)
+})
+test('fase 4 cierra pausas activas tanto en salida manual como en cierre administrativo', () => {
+  assert.match(fase4, /registrar_salida_empleado[\s\S]*update public\.asistencia_pausas[\s\S]*cerrada_por_salida = true/)
+  assert.match(fase4, /cerrar_jornada_abierta_admin[\s\S]*update public\.asistencia_pausas[\s\S]*cerrada_por_salida = true/)
+})
+test('fase 4 declara pausas no remuneradas y preserva índice parcial único', () => {
+  assert.match(fase4, /asistencia_pausa_unica_abierta/)
+  assert.match(fase4, /where fin is null/)
+  assert.match(fase4, /PAUSA_YA_ACTIVA/)
+  assert.match(fase4, /SIN_PAUSA_ACTIVA/)
+  assert.match(fase4, /SOLO_PROPIA_O_KIKEADMIN/)
+})

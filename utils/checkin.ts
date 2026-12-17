@@ -1,4 +1,4 @@
-import type { CalculoJornada, EmpleadoCheckIn, JornadaCheckIn, TrabajoMecanico } from '@/types/checkin'
+import type { CalculoJornada, CalculoJornadaConPausas, EmpleadoCheckIn, JornadaCheckIn, PausaCheckIn, TrabajoMecanico } from '@/types/checkin'
 
 export const TARIFA_NORMAL_CENTAVOS = 3500
 export const TARIFA_EXTRA_CENTAVOS = 4500
@@ -17,18 +17,25 @@ export function totalPagoEstimado(salarioHoras: number, comisionesPendientes: nu
 }
 
 export function resumirNominaEmpleado(jornadas: JornadaCheckIn[], trabajos: TrabajoMecanico[], ahora = new Date()) {
-  let minutosNormales = 0; let minutosExtra = 0; let pagoNormalCentavos = 0; let pagoExtraCentavos = 0
+  let minutosNormales = 0; let minutosExtra = 0; let minutosPausados = 0; let pagoNormalCentavos = 0; let pagoExtraCentavos = 0
   for (const jornada of jornadas) {
     const fin = jornada.salida || finSeguroJornadaAbierta(jornada.entrada, ahora)
-    const calculo = calcularJornada(jornada.entrada, fin, Number(jornada.tarifa_normal) * 100, Number(jornada.tarifa_extra) * 100, Number(jornada.limite_horas_normales) * 60)
+    const tarifaN = Number(jornada.tarifa_normal) * 100
+    const tarifaE = Number(jornada.tarifa_extra) * 100
+    const limite = Number(jornada.limite_horas_normales) * 60
+    const conPausas = jornada.pausas && jornada.pausas.length > 0
+      ? calcularJornadaConPausas(jornada.entrada, fin, jornada.pausas, tarifaN, tarifaE, limite, ahora)
+      : null
+    const calculo: CalculoJornada = conPausas ?? calcularJornada(jornada.entrada, fin, tarifaN, tarifaE, limite)
     minutosNormales += calculo.minutosNormales; minutosExtra += calculo.minutosExtra
+    if (conPausas) minutosPausados += conPausas.minutosPausados
     pagoNormalCentavos += calculo.pagoNormalCentavos; pagoExtraCentavos += calculo.pagoExtraCentavos
   }
   const comisionesPendientes = trabajos.filter((t) => t.estado === 'Pendiente').reduce((suma, t) => suma + Number(t.comision), 0)
   const comisionesPagadas = trabajos.filter((t) => t.estado === 'Pagada').reduce((suma, t) => suma + Number(t.comision), 0)
   const comisionesCanceladas = trabajos.filter((t) => t.estado === 'Cancelada').reduce((suma, t) => suma + Number(t.comision), 0)
   const salarioCentavos = pagoNormalCentavos + pagoExtraCentavos
-  return { minutosNormales, minutosExtra, pagoNormalCentavos, pagoExtraCentavos, salarioCentavos, comisionesPendientes, comisionesPagadas, comisionesCanceladas, totalEstimado: salarioCentavos / 100 + comisionesPendientes }
+  return { minutosNormales, minutosExtra, minutosPausados, pagoNormalCentavos, pagoExtraCentavos, salarioCentavos, comisionesPendientes, comisionesPagadas, comisionesCanceladas, totalEstimado: salarioCentavos / 100 + comisionesPendientes }
 }
 
 export function calcularJornada(
@@ -98,6 +105,56 @@ export function mensajeErrorCheckIn(error: unknown) {
 export function accionDisponible(jornada: JornadaCheckIn | null): AccionCheckIn | null {
   if (!jornada) return 'entrada'
   return jornada.salida ? null : 'salida'
+}
+
+export function resumirPausas(pausas: PausaCheckIn[] | undefined, ahora: Date) {
+  if (!pausas || pausas.length === 0) return { minutosPausados: 0, pausaActiva: null as PausaCheckIn | null }
+  let segundos = 0
+  let pausaActiva: PausaCheckIn | null = null
+  for (const pausa of pausas) {
+    const inicio = new Date(pausa.inicio).getTime()
+    if (!Number.isFinite(inicio)) continue
+    if (pausa.fin) {
+      const fin = new Date(pausa.fin).getTime()
+      if (!Number.isFinite(fin) || fin < inicio) continue
+      segundos += Math.floor((fin - inicio) / 1000)
+    } else {
+      pausaActiva = pausa
+      const fin = finSeguroJornadaAbierta(pausa.inicio, ahora).getTime()
+      segundos += Math.max(0, Math.floor((fin - inicio) / 1000))
+    }
+  }
+  return { minutosPausados: segundos / 60, pausaActiva }
+}
+
+export function calcularJornadaConPausas(
+  entrada: string | Date,
+  salida: string | Date,
+  pausas: PausaCheckIn[] | undefined,
+  tarifaNormalCentavos = TARIFA_NORMAL_CENTAVOS,
+  tarifaExtraCentavos = TARIFA_EXTRA_CENTAVOS,
+  limiteNormalMinutos = LIMITE_NORMAL_MINUTOS,
+  ahora: Date = salida instanceof Date ? salida : new Date(salida),
+): CalculoJornadaConPausas {
+  const bruto = calcularJornada(entrada, salida, tarifaNormalCentavos, tarifaExtraCentavos, limiteNormalMinutos)
+  const { minutosPausados } = resumirPausas(pausas, ahora)
+  const minutosEfectivos = Math.max(0, bruto.minutosTrabajados - minutosPausados)
+  const minutosNormales = Math.min(minutosEfectivos, limiteNormalMinutos)
+  const minutosExtra = Math.max(minutosEfectivos - limiteNormalMinutos, 0)
+  const pagoNormalCentavos = Math.round((minutosNormales * tarifaNormalCentavos) / 60)
+  const pagoExtraCentavos = Math.round((minutosExtra * tarifaExtraCentavos) / 60)
+  return {
+    totalSegundos: bruto.totalSegundos,
+    minutosTrabajados: bruto.minutosTrabajados,
+    minutosBrutos: bruto.minutosTrabajados,
+    minutosPausados,
+    minutosEfectivos,
+    minutosNormales,
+    minutosExtra,
+    pagoNormalCentavos,
+    pagoExtraCentavos,
+    pagoTotalCentavos: pagoNormalCentavos + pagoExtraCentavos,
+  }
 }
 
 export function resumirPanelCheckIn(empleados: EmpleadoCheckIn[], ahora = new Date()) {

@@ -1,5 +1,13 @@
 import type { RolUsuario } from '@/types'
 
+export interface PausaCheckIn {
+  id: string
+  inicio: string
+  fin: string | null
+  motivo: string | null
+  cerrada_por_salida: boolean
+}
+
 export interface JornadaCheckIn {
   id: string
   fecha: string
@@ -9,6 +17,8 @@ export interface JornadaCheckIn {
   tarifa_extra: number
   limite_horas_normales: number
   es_anterior?: boolean
+  pausas?: PausaCheckIn[]
+  pausas_minutos?: number
 }
 
 export interface EmpleadoCheckIn {
@@ -37,6 +47,12 @@ export interface CalculoJornada {
   pagoNormalCentavos: number
   pagoExtraCentavos: number
   pagoTotalCentavos: number
+}
+
+export interface CalculoJornadaConPausas extends CalculoJornada {
+  minutosBrutos: number
+  minutosPausados: number
+  minutosEfectivos: number
 }
 
 export type EstadoTrabajoMecanico = 'Pendiente' | 'Pagada' | 'Cancelada'

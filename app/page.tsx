@@ -86,6 +86,7 @@ import {
 } from '@/utils/codigosProducto'
 import {
   claveSemanticaTipoProducto,
+  filtrarTiposProducto,
   normalizarTipoProducto,
   obtenerTiposProducto,
 } from '@/utils/tiposProducto'
@@ -353,6 +354,7 @@ export default function Home() {
   const [mensajeCodigo, setMensajeCodigo] = useState('')
   const [tipoPersonalizado, setTipoPersonalizado] = useState('')
   const [tipoModificadoManualmente, setTipoModificadoManualmente] = useState(false)
+  const [filtroTipo, setFiltroTipo] = useState('')
   const tipoOriginalEdicionRef = useRef('')
   const codigoOriginalEdicionRef = useRef('')
   const tiposProducto = useMemo(() => obtenerTiposProducto(productos.map((producto) => producto.tipo)), [productos])
@@ -2081,7 +2083,7 @@ const abrirWhatsAppCliente = (cliente: Cliente) => {
             <div className="fl-product-code-summary"><Hash size={16} aria-hidden="true" /><span>Código: <strong>{form.codigo || (generandoCodigo ? 'Generando…' : 'Pendiente')}</strong></span>{mensajeCodigo && <small className={`is-${estadoCodigo}`}>{mensajeCodigo}</small>}</div>
             <div className="fl-product-main-grid">
               <label><span>Nombre</span><input ref={primerCampoInventarioRef} style={styles.input} placeholder="Nombre" value={form.nombre} onChange={(e) => setForm({ ...form, nombre: e.target.value })} /></label>
-              <label><span>Tipo de producto</span><select style={styles.input} value={form.tipo} onChange={(e) => { setForm({ ...form, tipo: e.target.value }); setTipoModificadoManualmente(true); if (e.target.value !== 'OTROS') setTipoPersonalizado('') }}><option value="">Selecciona un tipo</option>{tiposProducto.map((tipo) => <option key={tipo} value={tipo}>{tipo}</option>)}</select></label>
+              <label className="fl-producto-tipo"><span>Tipo de producto</span><input type="search" className="fl-producto-tipo-buscar" value={filtroTipo} onChange={(e) => setFiltroTipo(e.target.value)} placeholder="Buscar tipo (bujías, baterias…)" aria-label="Buscar tipo de producto" /><select style={styles.input} value={form.tipo} onChange={(e) => { setForm({ ...form, tipo: e.target.value }); setTipoModificadoManualmente(true); if (e.target.value !== 'OTROS') setTipoPersonalizado('') }}>{(() => { const opciones = filtrarTiposProducto(tiposProducto, filtroTipo, form.tipo || null); const placeholder = !filtroTipo.trim() || opciones.length > (form.tipo ? 1 : 0) ? 'Selecciona un tipo' : 'Sin coincidencias; usa «OTROS» para dar de alta'; return <><option value="">{placeholder}</option>{opciones.map((tipo) => <option key={tipo} value={tipo}>{tipo}</option>)}</> })()}</select>{filtroTipo.trim() && <small className="fl-producto-tipo-conteo">{filtrarTiposProducto(tiposProducto, filtroTipo).length} de {tiposProducto.length} coinciden</small>}</label>
               <label><span>Precio de venta</span><input style={styles.input} placeholder="Precio de venta" value={form.precio} onChange={(e) => setForm({ ...form, precio: e.target.value })} /></label>
               <label><span>Stock</span><input style={styles.input} placeholder="Stock" value={form.stock} disabled={Boolean(form.id)} title={form.id ? 'Usa "Añadir stock" o "Cambiar stock a…" para modificar existencias.' : undefined} onChange={(e) => setForm({ ...form, stock: e.target.value })} /></label>
               <div className="fl-product-photo-field"><span>Foto</span><SelectorImagen imagenUrl={form.imagen_url} deshabilitado={subiendoImagen} onSeleccionar={subirImagenProducto} onEliminar={() => setForm((actual) => ({ ...actual, imagen_url: '', imagen_thumbnail_url: '', usar_imagen_principal: false }))} />{subiendoImagen && <div className="fl-image-notice" role="status">{faseImagen}</div>}{notificacionImagen && <div className={`fl-image-notice is-${notificacionImagen.tipo}`} role="status">{notificacionImagen.mensaje}</div>}</div>

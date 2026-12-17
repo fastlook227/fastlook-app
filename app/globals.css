@@ -1837,3 +1837,17 @@ body:has(.fl-asig) .fl-global-cart{visibility:hidden}
 .fl-asig-nav{position:sticky;top:var(--fl-header-height);z-index:6;grid-template-columns:50px minmax(0,1fr) 50px;padding:6px;box-shadow:0 4px 12px rgba(0,0,0,.14)}.fl-asig-flecha{height:60px}.fl-asig-flecha svg{width:36px;height:36px}.fl-asig-selector input,.fl-asig-selector select{min-height:40px}.fl-asig-selector strong{font-size:.9rem}
 .fl-asig-panel input,.fl-asig-panel select,.fl-asig-panel button{scroll-margin-top:calc(var(--fl-header-height) + 120px)}}
 @media(max-width:900px){.fl-mapa-cuerpo{grid-template-columns:minmax(0,1fr)}.fl-mapa-escena{height:62vh;min-height:360px}.fl-mapa-panel{max-height:none}.fl-mapa-modos button{padding:8px 10px;font-size:.85rem}}
+/* Buscador del selector «Tipo de producto»: mismo gap que los otros campos del form; el input de búsqueda es compacto y no cambia el <select>. */
+.fl-producto-tipo{display:grid;gap:6px}.fl-producto-tipo-buscar{min-height:36px;padding:4px 8px;border:1px solid var(--fl-gray-500);border-radius:10px;font:inherit;font-size:14px}.fl-producto-tipo-conteo{color:var(--fl-gray-700);font-size:11px}
+/* Pausas no remuneradas de Check In: botones, badges, lista de pausas y resaltado de «Horas efectivas pagadas». */
+.fl-checkin-pausa-btn{display:inline-flex;align-items:center;gap:7px;min-height:44px;padding:10px 14px;border:2px solid #e4891e;border-radius:9px;background:#fff;color:#8a4b00;font-weight:900;cursor:pointer}.fl-checkin-pausa-btn:hover{background:#fff4e0}.fl-checkin-pausa-btn:disabled{opacity:.5;cursor:not-allowed}
+.fl-checkin-dialog .is-danger{background:var(--fl-red);color:#fff;border-color:var(--fl-red)}
+.fl-checkin-dialog-body{display:grid;gap:10px}
+.fl-checkin-pausa-activa{margin:0;padding:10px 12px;background:#fff4e0;border:1px solid #e4891e;border-radius:9px;color:#633900;font-weight:800}
+.fl-checkin-pausa-lista{display:grid;gap:8px}.fl-checkin-pausa-lista h3{margin:0;font-size:.95rem}.fl-checkin-pausa-lista ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.fl-checkin-pausa{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:8px 10px;background:#fafafa;border:1px solid #e3e3e3;border-radius:8px;font-size:.85rem}
+.fl-checkin-pausa.fl-checkin-pausa-activa{background:#fff4e0;border-color:#e4891e}
+.fl-checkin-pausa-badge{padding:3px 8px;background:#f1f1f1;border-radius:999px;font-size:.7rem;font-weight:800;color:#444}
+.fl-checkin-pausa-motivo{color:#555;font-style:italic}
+.fl-checkin-pausa-motivo-input{display:grid;gap:6px;font-weight:800}.fl-checkin-pausa-motivo-input input{min-height:40px;padding:8px 10px;border:1px solid #aaa;border-radius:8px;font:inherit}
+.fl-checkin-resumen-efectivas{background:#111!important;color:#fff!important}.fl-checkin-resumen-efectivas span{color:#bbb!important}
