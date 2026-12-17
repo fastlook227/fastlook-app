@@ -70,6 +70,27 @@ export const alternarIdSeleccionado = (seleccionados: ReadonlySet<string>, id: s
   return siguientes
 }
 
+export const CANTIDAD_ETIQUETAS_MIN = 1
+export const CANTIDAD_ETIQUETAS_MAX = 100
+
+export const normalizarCantidadEtiqueta = (valor: unknown) => {
+  const numero = typeof valor === 'number' ? valor : Number.parseInt(String(valor ?? ''), 10)
+  if (!Number.isFinite(numero)) return CANTIDAD_ETIQUETAS_MIN
+  return Math.min(CANTIDAD_ETIQUETAS_MAX, Math.max(CANTIDAD_ETIQUETAS_MIN, Math.trunc(numero)))
+}
+
+export const expandirProductosPorCantidad = <T extends { id: string }>(
+  productos: readonly T[],
+  cantidades: Readonly<Record<string, number>>,
+): T[] => {
+  const expandidos: T[] = []
+  for (const producto of productos) {
+    const repeticiones = normalizarCantidadEtiqueta(cantidades[producto.id])
+    for (let i = 0; i < repeticiones; i += 1) expandidos.push(producto)
+  }
+  return expandidos
+}
+
 export const dividirEtiquetasEnPaginas = <T>(elementos: readonly T[], modo: ModoPDFCodigosBarras = 'clasico'): T[][] => {
   const paginas: T[][] = []
   const porPagina = ETIQUETAS_POR_PAGINA[modo]

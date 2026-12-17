@@ -317,7 +317,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .fl-product-barcode-pdf-format strong, .fl-product-barcode-pdf-format small { display: block; }
 .fl-product-barcode-pdf-format small { margin-top: 2px; color: var(--fl-gray-700); font-size: 10px; }
 .fl-product-barcode-pdf-list { display: grid; align-content: start; gap: 8px; overflow-y: auto; padding: 13px 20px; }
-.fl-product-barcode-pdf-list > label { display: grid; grid-template-columns: auto 64px minmax(0, 1fr) auto; align-items: center; gap: 11px; padding: 9px 11px; border: 1px solid var(--fl-gray-200); border-radius: 11px; cursor: pointer; }
+.fl-product-barcode-pdf-list > label { display: grid; grid-template-columns: auto 64px minmax(0, 1fr) auto auto; align-items: center; gap: 11px; padding: 9px 11px; border: 1px solid var(--fl-gray-200); border-radius: 11px; cursor: pointer; }
+.fl-product-barcode-pdf-qty { display: inline-flex; align-items: center; gap: 4px; }
+.fl-product-barcode-pdf-qty button { display: grid; width: 28px; height: 28px; place-items: center; color: var(--fl-red); background: var(--fl-red-soft); border: 0; border-radius: 7px; cursor: pointer; }
+.fl-product-barcode-pdf-qty button:disabled { cursor: not-allowed; opacity: .4; }
+.fl-product-barcode-pdf-qty input { width: 46px; height: 28px; padding: 0 4px; text-align: center; border: 1px solid var(--fl-gray-300); border-radius: 7px; font-weight: 800; font-size: 13px; }
 .fl-product-barcode-pdf-list > label.is-selected { background: var(--fl-red-soft); border-color: rgba(214, 0, 0, 0.35); }
 .fl-product-barcode-pdf-list input { width: 17px; height: 17px; accent-color: var(--fl-red); }
 .fl-product-barcode-pdf-thumb { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); width: 64px; height: 54px; place-items: center; overflow: hidden; color: var(--fl-gray-500); background: var(--fl-gray-100); border-radius: 8px; }

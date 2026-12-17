@@ -5,7 +5,7 @@ import { obtenerValorBarcodeExacto } from '../utils/barcodeGrafico.ts'
 // @ts-expect-error Node ejecuta TypeScript nativo y requiere la extensión explícita.
 import { cargarImagenPdfOpcional } from '../utils/imagenesPdf.ts'
 // @ts-expect-error Node ejecuta TypeScript nativo y requiere la extensión explícita.
-import { agregarIdsSeleccionados, alternarIdSeleccionado, calcularGeometriaPDF, calcularPaginasEtiquetas, calcularPaginasPDF, dividirEtiquetasEnPaginas, quitarIdsSeleccionados, reconciliarIdsSeleccionados, seleccionarIdsConCodigoBarras, seleccionarIdsProductos, separarProductosPorCodigoBarras } from '../utils/seleccionCodigosBarras.ts'
+import { agregarIdsSeleccionados, alternarIdSeleccionado, CANTIDAD_ETIQUETAS_MAX, CANTIDAD_ETIQUETAS_MIN, calcularGeometriaPDF, calcularPaginasEtiquetas, calcularPaginasPDF, dividirEtiquetasEnPaginas, expandirProductosPorCantidad, normalizarCantidadEtiqueta, quitarIdsSeleccionados, reconciliarIdsSeleccionados, seleccionarIdsConCodigoBarras, seleccionarIdsProductos, separarProductosPorCodigoBarras } from '../utils/seleccionCodigosBarras.ts'
 
 test('calcula páginas con un máximo exacto de ocho etiquetas', () => {
   assert.equal(calcularPaginasEtiquetas(1), 1)
@@ -71,6 +71,23 @@ test('búsqueda y cambio de modo no alteran IDs; la reconciliación elimina inex
   assert.equal(calcularPaginasPDF(seleccion.size, 'clasico'), 1)
   assert.equal(calcularPaginasPDF(seleccion.size, 'etiquetas'), 1)
   assert.deepEqual([...reconciliarIdsSeleccionados(seleccion, [{ id: '1' }, { id: '2' }])], ['1', '2'])
+})
+
+test('normaliza y expande cantidades para imprimir copias repetidas por producto', () => {
+  assert.equal(normalizarCantidadEtiqueta(undefined), CANTIDAD_ETIQUETAS_MIN)
+  assert.equal(normalizarCantidadEtiqueta(0), CANTIDAD_ETIQUETAS_MIN)
+  assert.equal(normalizarCantidadEtiqueta(2.7), 2)
+  assert.equal(normalizarCantidadEtiqueta(999), CANTIDAD_ETIQUETAS_MAX)
+  assert.equal(normalizarCantidadEtiqueta('5'), 5)
+  const p = (id: string) => ({ id })
+  const uno = expandirProductosPorCantidad([p('a')], { a: 5 })
+  assert.equal(uno.length, 5)
+  assert.ok(uno.every((item) => item.id === 'a'))
+  const tres = expandirProductosPorCantidad([p('a'), p('b'), p('c')], { a: 2, b: 4, c: 1 })
+  assert.equal(tres.length, 7)
+  assert.deepEqual(tres.map((item) => item.id), ['a', 'a', 'b', 'b', 'b', 'b', 'c'])
+  const sinCantidades = expandirProductosPorCantidad([p('a'), p('b')], {})
+  assert.equal(sinCantidades.length, 2)
 })
 
 test('las geometrías 2×4 y 3×8 permanecen dentro del A4', () => {

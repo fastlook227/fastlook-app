@@ -1,6 +1,6 @@
 'use client'
 
-import { CheckSquare, FileDown, ImageOff, Printer, Search, Square, X } from 'lucide-react'
+import { CheckSquare, FileDown, ImageOff, Minus, Plus, Printer, Search, Square, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Producto } from '@/types'
 import ImagenProducto from '@/components/ImagenProducto'
@@ -10,6 +10,10 @@ import {
   alternarIdSeleccionado,
   agregarIdsSeleccionados,
   calcularPaginasPDF,
+  CANTIDAD_ETIQUETAS_MAX,
+  CANTIDAD_ETIQUETAS_MIN,
+  expandirProductosPorCantidad,
+  normalizarCantidadEtiqueta,
   quitarIdsSeleccionados,
   reconciliarIdsSeleccionados,
   separarProductosPorCodigoBarras,
@@ -25,6 +29,7 @@ export default function SelectorPDFProductos({ productos, onCerrar, onAsignarFal
 }) {
   const [busqueda, setBusqueda] = useState('')
   const [seleccionados, setSeleccionados] = useState<Set<string>>(new Set())
+  const [cantidades, setCantidades] = useState<Record<string, number>>({})
   const [modo, setModo] = useState<ModoPDFCodigosBarras>('clasico')
   const [generando, setGenerando] = useState(false)
   const [progreso, setProgreso] = useState({ procesados: 0, total: 0 })
@@ -36,7 +41,10 @@ export default function SelectorPDFProductos({ productos, onCerrar, onAsignarFal
     [productos, seleccionados]
   )
   const { sinCodigo: seleccionadosSinBarcode } = separarProductosPorCodigoBarras(productosSeleccionados)
-  const paginas = calcularPaginasPDF(productosSeleccionados.length, modo)
+  const obtenerCantidad = (id: string) => normalizarCantidadEtiqueta(cantidades[id])
+  const totalEtiquetas = productosSeleccionados.reduce((acc, producto) => acc + obtenerCantidad(producto.id), 0)
+  const paginas = calcularPaginasPDF(totalEtiquetas, modo)
+  const ajustarCantidad = (id: string, siguiente: number) => setCantidades((actuales) => ({ ...actuales, [id]: normalizarCantidadEtiqueta(siguiente) }))
 
   useEffect(() => {
     setSeleccionados((actuales) => reconciliarIdsSeleccionados(actuales, productos))
@@ -44,12 +52,14 @@ export default function SelectorPDFProductos({ productos, onCerrar, onAsignarFal
 
   const generar = async () => {
     if (generandoRef.current || !productosSeleccionados.length || seleccionadosSinBarcode.length) return
+    const expandidos = expandirProductosPorCantidad(productosSeleccionados, cantidades)
+    if (!expandidos.length) return
     generandoRef.current = true
     setGenerando(true)
     setError('')
-    setProgreso({ procesados: 0, total: productosSeleccionados.length })
+    setProgreso({ procesados: 0, total: expandidos.length })
     try {
-      await generarPdfCodigosBarrasProductos(productosSeleccionados, modo, (procesados, total) => setProgreso({ procesados, total }))
+      await generarPdfCodigosBarrasProductos(expandidos, modo, (procesados, total) => setProgreso({ procesados, total }))
     } catch (causa) {
       setError(causa instanceof Error ? causa.message : 'No fue posible generar el PDF.')
     } finally {
@@ -60,7 +70,7 @@ export default function SelectorPDFProductos({ productos, onCerrar, onAsignarFal
 
   return <div className="fl-product-barcode-pdf-backdrop" role="presentation" onMouseDown={(evento) => { if (evento.target === evento.currentTarget && !generando) onCerrar() }}>
     <section className="fl-product-barcode-pdf-dialog" role="dialog" aria-modal="true" aria-labelledby="titulo-pdf-productos">
-      <header><div><span>FAST LOOK · INVENTARIO</span><h2 id="titulo-pdf-productos">Códigos de barras de productos PDF</h2><p>Visibles: <b>{visibles.length}</b> · Seleccionados totales: <b>{productosSeleccionados.length}</b> · Páginas: <b>{paginas}</b></p></div><button type="button" aria-label="Cerrar" onClick={onCerrar} disabled={generando}><X size={21} /></button></header>
+      <header><div><span>FAST LOOK · INVENTARIO</span><h2 id="titulo-pdf-productos">Códigos de barras de productos PDF</h2><p>Visibles: <b>{visibles.length}</b> · Seleccionados totales: <b>{productosSeleccionados.length}</b> · Etiquetas a imprimir: <b>{totalEtiquetas}</b> · Páginas: <b>{paginas}</b></p></div><button type="button" aria-label="Cerrar" onClick={onCerrar} disabled={generando}><X size={21} /></button></header>
       <div className="fl-product-barcode-pdf-search"><Search size={18} /><input value={busqueda} onChange={(evento) => setBusqueda(evento.target.value)} placeholder="Buscar por nombre, código Fast Look o código de barras" /></div>
       <div className="fl-product-barcode-pdf-actions">
         <button type="button" onClick={() => setSeleccionados((actuales) => agregarIdsSeleccionados(actuales, visibles))}><CheckSquare size={17} />Seleccionar visibles</button>
@@ -73,6 +83,11 @@ export default function SelectorPDFProductos({ productos, onCerrar, onAsignarFal
           <input type="checkbox" checked={seleccionados.has(producto.id)} onChange={() => setSeleccionados((actuales) => alternarIdSeleccionado(actuales, producto.id))} />
           <span className="fl-product-barcode-pdf-thumb">{producto.imagen_url ? <ImagenProducto src={producto.imagen_url} miniatura={producto.imagen_thumbnail_url} usarPrincipal={producto.usar_imagen_principal} alt="" /> : <ImageOff size={22} aria-label="Sin imagen" />}</span>
           <span className="fl-product-barcode-pdf-data"><strong>{producto.nombre}</strong><small>Código Fast Look: {producto.codigo}</small><small>Código de barras: {producto.codigo_barras ?? 'Sin código'}</small></span>
+          {seleccionados.has(producto.id) && <span className="fl-product-barcode-pdf-qty" onClick={(evento) => evento.preventDefault()}>
+            <button type="button" aria-label="Disminuir copias" onClick={(evento) => { evento.preventDefault(); evento.stopPropagation(); ajustarCantidad(producto.id, obtenerCantidad(producto.id) - 1) }} disabled={obtenerCantidad(producto.id) <= CANTIDAD_ETIQUETAS_MIN}><Minus size={14} /></button>
+            <input type="number" inputMode="numeric" min={CANTIDAD_ETIQUETAS_MIN} max={CANTIDAD_ETIQUETAS_MAX} value={obtenerCantidad(producto.id)} aria-label={`Copias de ${producto.nombre}`} onClick={(evento) => evento.stopPropagation()} onChange={(evento) => ajustarCantidad(producto.id, Number.parseInt(evento.target.value, 10))} />
+            <button type="button" aria-label="Aumentar copias" onClick={(evento) => { evento.preventDefault(); evento.stopPropagation(); ajustarCantidad(producto.id, obtenerCantidad(producto.id) + 1) }} disabled={obtenerCantidad(producto.id) >= CANTIDAD_ETIQUETAS_MAX}><Plus size={14} /></button>
+          </span>}
           <span className={!producto.codigo_barras ? 'is-missing' : 'is-ready'}>{!producto.codigo_barras ? 'Pendiente' : 'Listo'}</span>
         </label>)}
         {!visibles.length && <p className="fl-product-barcode-pdf-empty">No hay productos que coincidan con la búsqueda.</p>}
