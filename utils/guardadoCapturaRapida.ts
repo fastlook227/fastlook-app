@@ -114,9 +114,9 @@ export async function guardarProductoExistente({ supabase, borrador }: { supabas
 async function validarAltaNueva(supabase: SupabaseClient, borrador: BorradorRevisionCaptura): Promise<void> {
   if (borrador.catalogo?.inventario_producto_id) throw new Error(`Este catálogo ya está vinculado al producto ${borrador.catalogo.inventario_producto_id}. Actualiza el inventario; no se creó otra fila.`)
   if (borrador.catalogo) {
-    const { data, error } = await supabase.from('catalogo_productos').select('inventario_producto_id').eq('id', borrador.catalogo.id).maybeSingle()
+    const { data, error } = await supabase.from('catalogo_vinculos_inventario').select('producto_id').eq('catalogo_producto_id', borrador.catalogo.id).maybeSingle()
     if (error) throw new Error('No fue posible volver a comprobar el vínculo del catálogo. No se creó ningún producto.')
-    if (data?.inventario_producto_id) throw new Error(`El catálogo fue vinculado mientras revisabas (${data.inventario_producto_id}). No se creó otra fila.`)
+    if (data?.producto_id) throw new Error(`El catálogo fue vinculado mientras revisabas (${data.producto_id}). No se creó otra fila.`)
   }
   const barcode = normalizarCodigoBarras(borrador.propuesta.codigoBarras)
   if (barcode) {
