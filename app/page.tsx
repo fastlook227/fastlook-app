@@ -110,7 +110,6 @@ import { enviarCarritoCaja, firmaCarritoCaja, reconstruirCarritoCaja, serializar
 import { buscarCatalogoVenta } from '@/utils/catalogoVenta'
 import SugerenciasPrecio from '@/components/SugerenciasPrecio'
 import ModoCapturaRapida from '@/components/captura-rapida/ModoCapturaRapida'
-import type { ArticuloCatalogoVenta } from '@/utils/catalogoVenta'
 import type { CarritoLinea, MotivoPrecio } from '@/types'
 
 // Interruptor de despliegue/rollback: desactivado, el carrito envía sólo el formato antiguo y la lectura de tickets externos sigue disponible.
@@ -1486,86 +1485,6 @@ const fetchMovimientosClientes = async () => {
     })
   }
 
-  const registrarManualDesdeCaptura = (codigoBarras: string) => {
-    if (usuarioRol !== 'Admin') return
-    limpiarFormulario()
-    setGenerarCodigoAutomatico(true)
-    setFormularioInventarioAbierto(true)
-    setDetallesProductoAbiertos(true)
-    setMensajeCodigo(`Escaneado: ${codigoBarras}. Asigna este código de barras después de guardar el producto.`)
-    setTab('inventario')
-    void generarCodigoInventario()
-    requestAnimationFrame(() => primerCampoInventarioRef.current?.focus())
-  }
-
-  const crearProductoDesdeCatalogo = async (candidato: ArticuloCatalogoVenta): Promise<
-    | { estado: 'completo'; producto: Producto }
-    | { estado: 'parcial'; producto: Producto; mensaje: string }
-    | null
-  > => {
-    if (usuarioRol !== 'Admin') throw new Error('Sólo Admin puede crear productos.')
-    const codigoBarras = normalizarCodigoBarras(candidato.codigo_barras || candidato.codigo_original)
-    if (!codigoBarras) throw new Error('El artículo no tiene un código utilizable.')
-
-    // Segunda comprobación contra servidor justo antes del alta; la primera se hace al abrir la confirmación.
-    const { data: existentes, error: errorDuplicado } = await supabase
-      .from('productos')
-      .select('*')
-      .eq('codigo_barras', codigoBarras)
-      .limit(1)
-    if (errorDuplicado) throw new Error('No fue posible comprobar duplicados. No se creó ningún producto.')
-    if (existentes?.[0]) throw new Error(`El código ya pertenece a ${existentes[0].nombre}. Actualiza el inventario antes de continuar.`)
-
-    const codigo = await generarCodigoProductoDisponible(supabase)
-    const { data: sesion } = await supabase.auth.getSession()
-    if (!sesion.session?.access_token) throw new Error('Tu sesión terminó. Inicia sesión nuevamente.')
-    const respuesta = await fetch('/api/productos', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sesion.session.access_token}` },
-      body: JSON.stringify({
-        operacion: 'CREAR',
-        solicitudId: crypto.randomUUID(),
-        producto: {
-          codigo,
-          nombre: candidato.nombre.trim() || candidato.codigo_original,
-          tipo: normalizarTipoProducto(candidato.categoria || '') || 'OTROS',
-          precio: Number(candidato.precio_venta || 0),
-          costo: 0,
-          stock: 0,
-          stock_minimo: 5,
-          ubicacion: null,
-          proveedor: candidato.proveedor_nombre,
-          imagen_url: candidato.imagen_url,
-          imagen_thumbnail_url: candidato.imagen_thumbnail_url,
-          usar_imagen_principal: false,
-        },
-      }),
-    }).catch(() => null)
-    const resultado = respuesta ? await respuesta.json().catch(() => null) as { ok?: boolean; mensaje?: string; producto?: Producto } | null : null
-    if (!respuesta || !resultado?.ok || !resultado.producto) throw new Error(resultado?.mensaje || 'No fue posible crear el producto.')
-
-    const creado = resultado.producto
-    const { data: asignacion, error: errorAsignacion } = await supabase.rpc('asignar_codigo_barras_producto', {
-      p_producto_id: creado.id,
-      p_codigo_barras: codigoBarras,
-    })
-    const confirmacion = asignacion as { ok?: boolean; codigo?: string } | null
-    if (errorAsignacion || !confirmacion?.ok) {
-      await fetchProductos(true).catch(() => undefined)
-      const causa = confirmacion?.codigo === 'CODIGO_BARRAS_DUPLICADO'
-        ? 'otro producto tomó el código de barras durante el alta'
-        : 'no se pudo asignar el código de barras'
-      return {
-        estado: 'parcial',
-        producto: creado,
-        mensaje: `Alta parcial: se creó ${creado.nombre} (${creado.codigo}, ID ${creado.id}), pero ${causa}. No vuelvas a crear el producto. Ábrelo en Inventario y asigna o corrige el código de barras.`,
-      }
-    }
-    const actualizado = { ...creado, codigo_barras: codigoBarras }
-    setProductos((actuales) => [...actuales, actualizado].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es-MX')))
-    return { estado: 'completo', producto: actualizado }
-  }
-
   const guardarProveedor = async () => {
     if (!formProveedor.nombre) {
       alert('El nombre del proveedor es obligatorio')
@@ -2413,9 +2332,9 @@ const abrirWhatsAppCliente = (cliente: Cliente) => {
           productosPorClave={productosPorClave}
           supabase={supabase}
           esDesktopPOS={esDesktopPOS}
-          onEditarProducto={editarProducto}
-          onRegistrarManual={registrarManualDesdeCaptura}
-          onCrearDesdeCatalogo={crearProductoDesdeCatalogo}
+          onProductoGuardado={(producto) => setProductos((actuales) => actuales.some((item) => item.id === producto.id)
+            ? actuales.map((item) => item.id === producto.id ? producto : item)
+            : [...actuales, producto].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es-MX')))}
           onImprimirTermica={esDesktopPOS ? setEtiquetasProductos : undefined}
           onGenerarCodigoSugerido={() => generarCodigoProductoDisponible(supabase)}
         />}
