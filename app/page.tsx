@@ -147,6 +147,8 @@ export default function Home() {
   const esDesktopPOS = usePOSDesktop()
   const [guardandoProducto, setGuardandoProducto] = useState(false)
   const guardandoProductoRef = useRef(false)
+  const [actualizandoProductos, setActualizandoProductos] = useState(false)
+  const actualizandoProductosRef = useRef(false)
   const solicitudCreacionProductoRef = useRef<string | null>(null)
   const [notificacionOperacion, setNotificacionOperacion] = useState<{ tipo: 'ok' | 'error'; mensaje: string } | null>(null)
   const [usuarioRol, setUsuarioRol] = useState<RolUsuario | null>(null)
@@ -725,6 +727,27 @@ const fetchMovimientosClientes = async () => {
   const listaVenta = useListaProgresiva(productosVentaFiltrados)
   const listaInventario = useListaProgresiva(productosInventarioFiltrados)
   const idsInventarioVenta = useMemo(() => new Set(productosVentaFiltrados.map((p) => p.id)), [productosVentaFiltrados])
+
+  const actualizarProductosInventario = async () => {
+    if (actualizandoProductosRef.current) return
+    actualizandoProductosRef.current = true
+    setActualizandoProductos(true)
+    const scrollY = typeof window !== 'undefined' ? window.scrollY : 0
+    const visiblesAntes = listaInventario.visibles.length
+    try {
+      await fetchProductos(true)
+      listaInventario.expandirHasta(visiblesAntes)
+      if (typeof window !== 'undefined') {
+        requestAnimationFrame(() => window.scrollTo({ top: scrollY, behavior: 'auto' }))
+      }
+      setNotificacionOperacion({ tipo: 'ok', mensaje: 'Productos actualizados.' })
+    } catch (causa) {
+      setNotificacionOperacion({ tipo: 'error', mensaje: causa instanceof Error ? causa.message : 'No fue posible actualizar los productos.' })
+    } finally {
+      actualizandoProductosRef.current = false
+      setActualizandoProductos(false)
+    }
+  }
 
   const clientesFiltrados = clientes.filter((c) => {
   const texto = busquedaClientes.toLowerCase()
@@ -2143,7 +2166,7 @@ const abrirWhatsAppCliente = (cliente: Cliente) => {
 
                         <h3>Productos registrados</h3>
 
-            <div className="fl-scanner-actions"><button type="button" onClick={(evento) => abrirScanner('inventario', evento.currentTarget)}><ScanLine size={18} />Escanear</button></div>
+            <div className="fl-scanner-actions"><button type="button" onClick={(evento) => abrirScanner('inventario', evento.currentTarget)}><ScanLine size={18} />Escanear</button><button type="button" className="fl-inventario-refresh" onClick={() => void actualizarProductosInventario()} disabled={actualizandoProductos} aria-label="Actualizar productos"><RefreshCw size={18} className={actualizandoProductos ? 'fl-inventario-refresh-spinning' : undefined} aria-hidden="true" />{actualizandoProductos ? 'Actualizando…' : 'Actualizar productos'}</button></div>
 
             <FiltrosProductos
               contexto="inventario"

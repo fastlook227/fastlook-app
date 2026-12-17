@@ -16,5 +16,6 @@ export default function useListaProgresiva<T>(elementos: T[], tamanoLote = TAMAN
     total: elementos.length,
     hayMas: limiteEfectivo < elementos.length,
     cargarMas: () => setLimite((actual) => siguienteLimiteProgresivo(listaCambio ? tamanoLote : actual, elementos.length, tamanoLote)),
+    expandirHasta: (n: number) => setLimite((actual) => Math.max(actual, n)),
   }
 }

@@ -330,8 +330,12 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .fl-product-barcode-pdf-list .is-missing { color: var(--fl-red-dark); background: var(--fl-red-soft); }
 .fl-product-barcode-pdf-empty { color: var(--fl-gray-700); text-align: center; }
 .fl-product-barcode-pdf-dialog > footer { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: end; gap: 9px; padding: 13px 20px; border-top: 1px solid var(--fl-gray-200); }
+.fl-product-barcode-pdf-dialog > footer.fl-product-barcode-pdf-footer { grid-template-columns: 1fr; grid-auto-rows: auto; }
+.fl-product-barcode-pdf-footer-info { display: grid; gap: 6px; min-width: 0; }
+.fl-product-barcode-pdf-footer-acciones { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 9px; }
+.fl-product-barcode-pdf-footer-acciones button { min-height: 44px; }
 .fl-product-barcode-pdf-dialog > footer p { margin: 4px 0; }
-.fl-product-barcode-pdf-dialog > footer > button, .fl-product-barcode-pdf-warning button { min-height: 44px; padding: 9px 15px; border: 0; border-radius: 10px; cursor: pointer; font-weight: 800; }
+.fl-product-barcode-pdf-dialog > footer button, .fl-product-barcode-pdf-warning button { min-height: 44px; padding: 9px 15px; border: 0; border-radius: 10px; cursor: pointer; font-weight: 800; }
 .fl-product-barcode-pdf-dialog > footer .is-cancel { background: var(--fl-gray-200); }
 .fl-product-barcode-pdf-dialog > footer .is-generate, .fl-product-barcode-pdf-warning button { color: white; background: var(--fl-red); }
 .fl-product-barcode-pdf-dialog button:disabled { cursor: not-allowed; opacity: .45; }
@@ -395,6 +399,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   .fl-product-barcode-pdf-list label > span:last-child { grid-column: 3; justify-self: start; }
   .fl-product-barcode-pdf-dialog > footer { grid-template-columns: 1fr 1fr; }
   .fl-product-barcode-pdf-dialog > footer > div { grid-column: 1 / -1; }
+  .fl-product-barcode-pdf-dialog > footer.fl-product-barcode-pdf-footer { grid-template-columns: 1fr; }
+  .fl-product-barcode-pdf-footer-acciones { display: grid; grid-template-columns: 1fr; gap: 8px; }
+  .fl-product-barcode-pdf-footer-acciones .is-generate { order: 1; }
+  .fl-product-barcode-pdf-footer-acciones .is-thermal { order: 2; }
+  .fl-product-barcode-pdf-footer-acciones .is-cancel { order: 3; }
   .fl-scanner-actions, .fl-scanner-actions button { width: 100%; }
   .fl-scanner-actions label { width: 100%; }
   .fl-scanner-backdrop { align-items: end; padding: 0; }
@@ -1851,3 +1860,6 @@ body:has(.fl-asig) .fl-global-cart{visibility:hidden}
 .fl-checkin-pausa-motivo{color:#555;font-style:italic}
 .fl-checkin-pausa-motivo-input{display:grid;gap:6px;font-weight:800}.fl-checkin-pausa-motivo-input input{min-height:40px;padding:8px 10px;border:1px solid #aaa;border-radius:8px;font:inherit}
 .fl-checkin-resumen-efectivas{background:#111!important;color:#fff!important}.fl-checkin-resumen-efectivas span{color:#bbb!important}
+/* Botón «Actualizar productos» en Inventario: reutiliza el estilo de .fl-scanner-actions y añade la animación del ícono. */
+@keyframes fl-inventario-refresh-spin{to{transform:rotate(360deg)}}
+.fl-inventario-refresh-spinning{animation:fl-inventario-refresh-spin .9s linear infinite}

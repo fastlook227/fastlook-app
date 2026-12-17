@@ -77,11 +77,13 @@ export default function SelectorPDFProductos({ productos, onCerrar, onAsignarFal
         </label>)}
         {!visibles.length && <p className="fl-product-barcode-pdf-empty">No hay productos que coincidan con la búsqueda.</p>}
       </div>
-      <footer>
-        <div>{seleccionadosSinBarcode.length > 0 && <section className="fl-product-barcode-pdf-warning" role="alert"><p>{seleccionadosSinBarcode.length} productos seleccionados todavía no tienen código de barras.</p><button type="button" onClick={onAsignarFaltantes} disabled={generando}>Asignar códigos faltantes</button></section>}{error && <p className="fl-product-barcode-pdf-error" role="alert">{error}</p>}{generando && <p role="status">Generando PDF… {progreso.procesados}/{progreso.total}</p>}</div>
-        <button type="button" className="is-cancel" onClick={onCerrar} disabled={generando}>Cancelar</button>
-        {onImprimirTermica && <button type="button" className="is-thermal" onClick={() => onImprimirTermica(productosSeleccionados)} disabled={generando || !productosSeleccionados.length}><Printer size={18} />Imprimir en térmica ({productosSeleccionados.length})</button>}
-        <button type="button" className="is-generate" onClick={() => void generar()} disabled={generando || !productosSeleccionados.length || seleccionadosSinBarcode.length > 0}><FileDown size={18} />{generando ? 'Generando PDF…' : 'Generar PDF'}</button>
+      <footer className="fl-product-barcode-pdf-footer">
+        <div className="fl-product-barcode-pdf-footer-info">{seleccionadosSinBarcode.length > 0 && <section className="fl-product-barcode-pdf-warning" role="alert"><p>{seleccionadosSinBarcode.length} productos seleccionados todavía no tienen código de barras.</p><button type="button" onClick={onAsignarFaltantes} disabled={generando}>Asignar códigos faltantes</button></section>}{error && <p className="fl-product-barcode-pdf-error" role="alert">{error}</p>}{generando && <p role="status">Generando PDF… {progreso.procesados}/{progreso.total}</p>}</div>
+        <div className="fl-product-barcode-pdf-footer-acciones">
+          <button type="button" className="is-cancel" onClick={onCerrar} disabled={generando}>Cancelar</button>
+          {onImprimirTermica && <button type="button" className="is-thermal" onClick={() => onImprimirTermica(productosSeleccionados)} disabled={generando || !productosSeleccionados.length}><Printer size={18} />Imprimir en térmica ({productosSeleccionados.length})</button>}
+          <button type="button" className="is-generate" onClick={() => void generar()} disabled={generando || !productosSeleccionados.length || seleccionadosSinBarcode.length > 0}><FileDown size={18} />{generando ? 'Generando PDF…' : 'Generar PDF'}</button>
+        </div>
       </footer>
     </section>
   </div>
