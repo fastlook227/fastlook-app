@@ -32,6 +32,7 @@ export type Tab =
   | 'pos-config'
   | 'catalogo-proveedores'
   | 'ubicaciones'
+  | 'captura'
 
 export interface Producto {
   id: string
