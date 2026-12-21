@@ -76,6 +76,36 @@ test('árbol: ruta, descendientes, vacías y productos sin ubicación', () => {
   assert.deepEqual(huerfano.hijos.get(null)!.map((u) => u.codigo), ['A9'])
 })
 
+test('productosDeUbicacion: vacío, uno, varios, archivado se ignora y el producto puede estar en varias ubicaciones', () => {
+  const porId = new Map(PRODUCTOS.map((p) => [p.id, p]))
+  // Compartimento vacío (E6 no tiene asignaciones).
+  assert.deepEqual(U.productosDeUbicacion(indice, porId, 'E6'), [])
+  // Un producto (Z7 contiene sólo el chicote de clutch 01).
+  assert.deepEqual(U.productosDeUbicacion(indice, porId, 'Z7'), [{ codigo: 'FL-01', nombre: 'Chicote de clutch FT150' }])
+  // Varios productos (A2 contiene 01 y 02) ordenados por código FL.
+  assert.deepEqual(U.productosDeUbicacion(indice, porId, 'A2').map((p) => p.codigo), ['FL-01', 'FL-02'])
+  // El mismo producto (01) está en A2 y en Z7: aparece en la tarjeta de cada compartimento.
+  assert.ok(U.productosDeUbicacion(indice, porId, 'A2').some((p) => p.codigo === 'FL-01'))
+  assert.ok(U.productosDeUbicacion(indice, porId, 'Z7').some((p) => p.codigo === 'FL-01'))
+  // Un producto archivado no aparece aunque tenga asignación.
+  const conArchivado = U.indexarUbicaciones({ ...PANEL, asignaciones: [...PANEL.asignaciones, { id: 'x4', ubicacion_id: 'E6', producto_id: '04', rol: 'ALMACEN', notas: null, confirmado_at: null, confirmado_por_nombre: null }] })
+  assert.deepEqual(U.productosDeUbicacion(conArchivado, porId, 'E6'), [])
+  // Compartimento con muchos productos: deduplicados por producto_id.
+  const repetidas = U.indexarUbicaciones({ ...PANEL, asignaciones: [...PANEL.asignaciones, { id: 'x5', ubicacion_id: 'A2', producto_id: '01', rol: 'SECUNDARIA', notas: null, confirmado_at: null, confirmado_por_nombre: null }] })
+  assert.equal(U.productosDeUbicacion(repetidas, porId, 'A2').filter((p) => p.codigo === 'FL-01').length, 1)
+})
+
+test('pdfEtiquetasUbicaciones: imprime la sección de productos, anuncia vacíos y marca el anexo cuando sobran', () => {
+  const pdf = fuente('utils/pdfEtiquetasUbicaciones.ts')
+  assert.match(pdf, /interface EtiquetaUbicacion \{[\s\S]*?productos\?/, 'la etiqueta puede llevar productos')
+  assert.match(pdf, /SIN PRODUCTOS REGISTRADOS/, 'etiqueta vacía con mensaje claro')
+  assert.match(pdf, /PRODUCTOS · \$\{productos\.length\}/, 'encabezado con el total')
+  assert.match(pdf, /ver anexo/, 'avisa el sobrante con anexo complementario')
+  assert.match(pdf, /renderAnexos\(doc, anexos, anchoPagina, altoPagina\)/, 'genera página complementaria sólo si hay anexos')
+  assert.match(pdf, /if \(!anexos\.length\) return/, 'no agrega página de anexo vacía')
+  assert.match(pdf, /doc\.getTextWidth\(linea\) > ANCHO_PRODUCTOS/, 'nombres y códigos sin cortar: van al anexo si no caben')
+})
+
 test('confirmación: nunca afirma presencia física sin confirmar', () => {
   assert.equal(U.textoConfirmacion({ confirmado_at: null, confirmado_por_nombre: null }), 'Sin confirmación física')
   assert.equal(U.textoConfirmacion({ confirmado_at: '2026-12-10T12:00:00Z', confirmado_por_nombre: 'Ana' }, new Date('2026-12-12T13:00:00Z')), 'Visto hace 2 días por Ana')

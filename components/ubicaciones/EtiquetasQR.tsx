@@ -2,13 +2,14 @@
 
 import { useMemo, useState } from 'react'
 import { Printer } from 'lucide-react'
+import type { Producto } from '@/types'
 import { generarPdfEtiquetasUbicaciones } from '@/utils/pdfEtiquetasUbicaciones'
-import { ORIGEN_OFICIAL_FASTLOOK, origenValidoParaEtiquetas, textoRuta, urlEtiquetaUbicacion, type IndiceUbicaciones } from '@/utils/ubicaciones'
+import { ORIGEN_OFICIAL_FASTLOOK, origenValidoParaEtiquetas, productosDeUbicacion, textoRuta, urlEtiquetaUbicacion, type IndiceUbicaciones } from '@/utils/ubicaciones'
 
 /** Dirección que llevan las etiquetas: la oficial (NEXT_PUBLIC_FASTLOOK_URL sólo si algún día cambia el dominio). */
 const origenEtiquetas = () => process.env.NEXT_PUBLIC_FASTLOOK_URL?.trim() || ORIGEN_OFICIAL_FASTLOOK
 
-export default function EtiquetasQR({ indice }: { indice: IndiceUbicaciones }) {
+export default function EtiquetasQR({ indice, productosPorId }: { indice: IndiceUbicaciones; productosPorId: ReadonlyMap<string, Producto> }) {
   const [elegidas, setElegidas] = useState<Set<string>>(new Set())
   const [filtro, setFiltro] = useState('')
   const [estado, setEstado] = useState<{ ocupado: boolean; error: string }>({ ocupado: false, error: '' })
@@ -21,7 +22,7 @@ export default function EtiquetasQR({ indice }: { indice: IndiceUbicaciones }) {
   const imprimir = async () => {
     setEstado({ ocupado: true, error: '' })
     try {
-      await generarPdfEtiquetasUbicaciones(lista.filter(({ u }) => elegidas.has(u.id)).map(({ u, ruta }) => ({ id: u.id, codigo: u.codigo, nombre: u.nombre, ruta })), origen)
+      await generarPdfEtiquetasUbicaciones(lista.filter(({ u }) => elegidas.has(u.id)).map(({ u, ruta }) => ({ id: u.id, codigo: u.codigo, nombre: u.nombre, ruta, productos: productosDeUbicacion(indice, productosPorId, u.id) })), origen)
       setEstado({ ocupado: false, error: '' })
     } catch (e) { setEstado({ ocupado: false, error: e instanceof Error ? e.message : 'No se pudo generar el PDF.' }) }
   }

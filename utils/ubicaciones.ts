@@ -101,6 +101,29 @@ export function buscarUbicaciones(indice: IndiceUbicaciones, consulta: string, l
 export const productosSinUbicacion = (productos: Producto[], indice: IndiceUbicaciones) =>
   productos.filter((p) => !p.archivado && !indice.porProducto.get(p.id)?.length)
 
+/**
+ * Productos vigentes asignados a una ubicación, deduplicados por producto y ordenados por código FAST LOOK.
+ * Se lee en el momento: si cambia una asignación, la siguiente llamada refleja el cambio.
+ * Sólo lectura; nunca toca existencias, precios ni ventas.
+ */
+export function productosDeUbicacion(
+  indice: IndiceUbicaciones,
+  productosPorId: ReadonlyMap<string, Producto>,
+  ubicacionId: string,
+): { codigo: string; nombre: string }[] {
+  const asignaciones = indice.porUbicacion.get(ubicacionId) || []
+  const vistos = new Set<string>()
+  const salida: { codigo: string; nombre: string }[] = []
+  for (const a of asignaciones) {
+    if (vistos.has(a.producto_id)) continue
+    const p = productosPorId.get(a.producto_id)
+    if (!p || p.archivado) continue
+    vistos.add(a.producto_id)
+    salida.push({ codigo: p.codigo, nombre: p.nombre })
+  }
+  return salida.sort((a, b) => a.codigo.localeCompare(b.codigo, 'es'))
+}
+
 /** ubicaciones activas sin productos propios ni dentro de ellas */
 export function ubicacionesVacias(indice: IndiceUbicaciones): Ubicacion[] {
   return [...indice.porId.values()].filter((u) => u.activa && ![...descendientes(indice, u.id)].some((id) => indice.porUbicacion.get(id)?.length))

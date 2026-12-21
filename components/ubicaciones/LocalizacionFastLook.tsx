@@ -240,7 +240,7 @@ export default function LocalizacionFastLook({ productos, onAgregar, onIrAVenta,
     {indice && seccion === 'mercancia' && <LlegoMercancia productos={productos} indice={indice} instalado={!!panel} operar={operar} procesando={procesando} onLocalizar={verEnMapa} />}
     {indice && seccion === 'tareas' && <TareasUbicaciones productos={productos} productosPorId={productosPorId} indice={indice} esAdmin={esAdmin} modo="mias" onLocalizar={verEnMapa} onCambio={() => void cargar()} />}
     {indice && seccion === 'solicitudes' && esAdmin && <TareasUbicaciones productos={productos} productosPorId={productosPorId} indice={indice} esAdmin modo="admin" onLocalizar={verEnMapa} onCambio={() => void cargar()} />}
-    {indice && seccion === 'etiquetas' && esAdmin && <EtiquetasQR indice={indice} />}
+    {indice && seccion === 'etiquetas' && esAdmin && <EtiquetasQR indice={indice} productosPorId={productosPorId} />}
     {panel && indice && seccion === 'asignar' && panel.puede_asignar && <section className="fl-ubi-seccion">
       <p className="fl-ubi-nota">Asigna el primer lugar de un producto que todavía no tiene ubicación, en un compartimento existente. Cambiar o quitar una ubicación es sólo de KIKEADMIN. No cambia existencias, precios ni costos.</p>
       <AsignarPorCompartimento key={asignarN} panel={panel} indice={indice} productos={productos} productosPorId={productosPorId} operar={operar} productoInicial={productoAsignar} onProducto={setProductoAsignar} soloCrear />
