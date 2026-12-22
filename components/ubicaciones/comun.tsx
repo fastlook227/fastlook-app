@@ -1,4 +1,4 @@
-import { ChevronRight, ImageIcon } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import type { Ubicacion } from '@/types/ubicaciones'
 import { rutaUbicacion, type IndiceUbicaciones } from '@/utils/ubicaciones'
@@ -12,9 +12,9 @@ export const encabezadosUbicaciones = async (json = false) => {
   return { Authorization: `Bearer ${data.session.access_token}`, ...(json ? { 'Content-Type': 'application/json' } : {}) }
 }
 
-export function FotoUbicacion({ ubicacion, grande = false }: { ubicacion: Ubicacion; grande?: boolean }) {
-  const src = grande ? ubicacion.foto_url || ubicacion.miniatura_url : ubicacion.miniatura_url || ubicacion.foto_url
-  return <div className={`fl-ubi-foto${grande ? ' grande' : ''}`}>{src ? <img src={src} alt={`Foto de ${ubicacion.codigo} · ${ubicacion.nombre}`} loading="lazy" /> : <span><ImageIcon /><small>Sin foto</small></span>}</div>
+// Foto del compartimiento oculta por decisión del dueño: sin UI para subir, editar ni ver. Los datos (foto_ruta/miniatura_ruta) y el storage se conservan.
+export function FotoUbicacion(_props: { ubicacion: Ubicacion; grande?: boolean }) {
+  return null
 }
 
 export function RutaUbicacion({ indice, id, onIr }: { indice: IndiceUbicaciones; id: string; onIr?: (id: string | null) => void }) {

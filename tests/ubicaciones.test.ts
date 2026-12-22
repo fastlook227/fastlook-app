@@ -127,7 +127,7 @@ test('productosPorZona: agrupa bajo un mueble, deduplica, incluye stock 0, ignor
   assert.equal(PRODUCTOS[1].stock, 0)
 })
 
-test('EtiquetasProductosPorZona: reutiliza el selector/generador existente, admin-only, sin tocar inventario', () => {
+test('EtiquetasProductosPorZona: reutiliza el selector/generador existente, visible a Admin y Vendedor, sin tocar inventario', () => {
   const nuevo = fuente('components/ubicaciones/EtiquetasProductosPorZona.tsx')
   const pagina = fuente('components/ubicaciones/LocalizacionFastLook.tsx')
   // Reutiliza el modal y el generador ya existentes; NO crea otro PDF.
@@ -136,18 +136,20 @@ test('EtiquetasProductosPorZona: reutiliza el selector/generador existente, admi
   // El selector recibe preselección total y las ubicaciones por producto para la vista previa.
   assert.match(nuevo, /seleccionInicial=\{new Set\(datosZona\.productos\.map/)
   assert.match(nuevo, /ubicacionesPorProducto=\{datosZona\.porProductoUbicaciones\}/)
-  // La sección es admin-only.
-  assert.match(pagina, /esAdmin && pestana\('etiquetas-productos'/)
-  assert.match(pagina, /seccion === 'etiquetas-productos' && esAdmin/)
+  // La sección está disponible para quien ya ve el módulo de ubicaciones (Admin y Vendedor); no está gatillada por esAdmin.
+  assert.match(pagina, /pestana\('etiquetas-productos'/)
+  assert.doesNotMatch(pagina, /esAdmin && pestana\('etiquetas-productos'/)
+  assert.doesNotMatch(pagina, /seccion === 'etiquetas-productos' && esAdmin/)
   // Nunca abre tablas sensibles ni toca stock/precio desde este archivo.
   assert.doesNotMatch(nuevo, /from\('productos'\)|operar_producto_admin|stock\s*:|precio\s*:|actualizar_stock/)
 })
 
-test('pdfEtiquetasUbicaciones: imprime la sección de productos, anuncia vacíos y marca el anexo cuando sobran', () => {
+test('pdfEtiquetasUbicaciones: productos a mínimo 8pt, anuncia vacíos y usa anexo cuando sobran', () => {
   const pdf = fuente('utils/pdfEtiquetasUbicaciones.ts')
   assert.match(pdf, /interface EtiquetaUbicacion \{[\s\S]*?productos\?/, 'la etiqueta puede llevar productos')
   assert.match(pdf, /SIN PRODUCTOS REGISTRADOS/, 'etiqueta vacía con mensaje claro')
-  assert.match(pdf, /PRODUCTOS · \$\{productos\.length\}/, 'encabezado con el total')
+  assert.match(pdf, /FUENTE_PRODUCTO = 8\b/, 'productos a 8pt: el requisito de legibilidad del dueño')
+  assert.match(pdf, /PRODUCTOS_EN_ETIQUETA_MAX = 2\b/, 'a 8pt sólo caben 2 líneas entre nombre y ruta; el resto va al anexo')
   assert.match(pdf, /ver anexo/, 'avisa el sobrante con anexo complementario')
   assert.match(pdf, /renderAnexos\(doc, anexos, anchoPagina, altoPagina\)/, 'genera página complementaria sólo si hay anexos')
   assert.match(pdf, /if \(!anexos\.length\) return/, 'no agrega página de anexo vacía')
@@ -172,7 +174,10 @@ test('seguridad: el módulo no escribe productos, organiza sólo KIKEADMIN y la 
   assert.ok(corte > 0 && corte > api.indexOf("'reportar'") && corte < api.indexOf("'guardar_ubicacion'"), 'confirmar/reportar antes; organizar después de exigir KIKEADMIN')
   assert.match(fotos, /await exigirKikeadminNomina\(request\)/)
   assert.match(ui, /const esAdmin = !!panel\?\.es_kikeadmin/)
-  for (const s of ['solicitudes', 'etiquetas', 'administrar']) {
+  // Etiquetas QR y etiquetas por zona ya no están gatilladas por esAdmin: Admin y Vendedor las consultan e imprimen (sólo lectura de panel).
+  assert.doesNotMatch(ui, /esAdmin && pestana\('etiquetas'/)
+  assert.doesNotMatch(ui, /esAdmin && pestana\('etiquetas-productos'/)
+  for (const s of ['solicitudes', 'administrar']) {
     assert.match(ui, new RegExp(`esAdmin && pestana\\('${s}'`), `pestaña ${s} sólo KIKEADMIN`)
     assert.match(ui, new RegExp(`seccion === '${s}' && esAdmin`), `vista ${s} sólo KIKEADMIN`)
   }
@@ -239,6 +244,54 @@ test('etiquetas: dirección oficial fija; el API sólo llama RPC instaladas por 
   assert.ok(llamadas.length >= 20, `RPC encontradas: ${llamadas.length}`)
   for (const f of llamadas) assert.ok(instaladas.has(f), `${f} existe en la migración`)
   for (const f of llamadas) assert.ok(!f.startsWith('_'), `${f}: nunca una función interna`)
+})
+
+test('multiselección: lote reutiliza el payload de «asignar», deduplica (producto, ubicación), reporta parciales y no toca inventario', () => {
+  const ui = fuente('components/ubicaciones/AgregarProductosUbicacion.tsx')
+  // Toggle de modo lote con pestaña accesible; chips con botón para quitar antes de guardar.
+  assert.match(ui, /setModoLote/)
+  assert.match(ui, /fl-ubi-agregar-chips/)
+  assert.match(ui, /Asignar \{seleccionados\.size \|\| 0\} producto\(s\) a \{codigoDe\(destino\)\}/)
+  // Protección contra doble clic: loteOcupado bloquea el botón mientras itera.
+  assert.match(ui, /loteOcupado/)
+  assert.match(ui, /setLoteOcupado\(true\)[\s\S]*setLoteOcupado\(false\)/)
+  // Dedupe por (producto, ubicación) antes de llamar al servidor: no duplica asignaciones.
+  assert.match(ui, /yaAqui = new Set\(\(indice\.porUbicacion\.get\(destino\) \|\| \[\]\)\.map\(\(a\) => a\.producto_id\)\)/)
+  // Miniatura del producto en el selector; alias a ImagenProducto reutilizado.
+  assert.match(ui, /import ImagenProducto from '@\/components\/ImagenProducto'/)
+  assert.match(ui, /miniatura=\{p\.imagen_thumbnail_url\}/)
+  // Permisos: lote sólo cuando no es «sólo crear» (admin que toca ubicaciones).
+  assert.match(ui, /const permiteLote = !soloCrear/)
+})
+
+test('fotos del compartimiento ocultas: FotoUbicacion no renderiza y Administrar perdió el botón de cámara (datos y storage intactos)', () => {
+  const comun = fuente('components/ubicaciones/comun.tsx')
+  // El componente sigue exportándose para no romper llamadas; devuelve null para ocultar la foto en todos los sitios.
+  assert.match(comun, /export function FotoUbicacion[\s\S]*?\{\s*return null\s*\}/)
+  const admin = fuente('components/ubicaciones/AdministrarUbicaciones.tsx')
+  assert.doesNotMatch(admin, /Camera/, 'ya no importa ni usa el ícono de cámara')
+  assert.doesNotMatch(admin, /subirFoto|fl-ubi-subir/, 'la UI para subir fotografías del compartimiento se retiró')
+  // El endpoint y la función de storage NO se tocan: se conservan para poder reactivar.
+  const fotos = fuente('app/api/ubicaciones/fotos/route.ts')
+  assert.match(fotos, /await exigirKikeadminNomina\(request\)/)
+  assert.match(fotos, /BUCKET_FOTOS_UBICACIONES/)
+})
+
+test('plano 2D: zoom con botones, rueda y pellizco con límites 50–300 % y pan sólo cuando está ampliado', () => {
+  const plano = fuente('components/mapa3d/PlanoMapa2D.tsx')
+  assert.match(plano, /ZOOM_MIN = 0\.5, ZOOM_MAX = 3/, 'rango 50–300 %')
+  assert.match(plano, /onWheel=\{alRueda\}/)
+  assert.match(plano, /onPointerDown=\{alPunteroAbajo\}/)
+  assert.match(plano, /aria-label="Acercar el mapa"/)
+  assert.match(plano, /aria-label="Alejar el mapa"/)
+  assert.match(plano, /aria-label="Restablecer vista"/)
+  // Pellizco con dos dedos (pointer events) y pan sólo cuando hay zoom > 1: no se come un click normal.
+  assert.match(plano, /'pellizco'/)
+  assert.match(plano, /zoom > 1 \+ 1e-6/)
+  // Cuando el padre fija un encuadre (p. ej. el minimapa del recorrido), el zoom interno se apaga para no pelear con él.
+  assert.match(plano, /const permitirZoom = !encuadre/)
+  // Si el gesto se convierte en arrastre consumimos el click siguiente para no seleccionar un mueble por accidente.
+  assert.match(plano, /onClickCapture=\{[^}]*gestoConsumio\.current/)
 })
 
 test('registro rápido: destinos del mueble, papel sugerido y sólo asignar productos existentes (KIKEADMIN)', () => {

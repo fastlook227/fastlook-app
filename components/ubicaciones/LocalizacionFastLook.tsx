@@ -210,8 +210,9 @@ export default function LocalizacionFastLook({ productos, onAgregar, onIrAVenta,
       {pestana('mercancia', Truck, 'Llegó mercancía')}
       {pestana('tareas', ListTodo, 'Mis tareas')}
       {esAdmin && pestana('solicitudes', ClipboardList, 'Solicitudes')}
-      {esAdmin && pestana('etiquetas', QrCode, 'Etiquetas QR')}
-      {esAdmin && pestana('etiquetas-productos', Printer, 'Etiquetas por zona')}
+      {/* Etiquetas QR y por zona: generan PDF leyendo del panel; Admin y Vendedor las consultan e imprimen sin permisos administrativos extra. */}
+      {pestana('etiquetas', QrCode, 'Etiquetas QR')}
+      {pestana('etiquetas-productos', Printer, 'Etiquetas por zona')}
       {panel?.puede_asignar && pestana('asignar', MapPinPlus, 'Asignar lugar')}
       {esAdmin && pestana('administrar', Settings2, 'Administrar', reportesAbiertos > 0 && <em>{reportesAbiertos}</em>)}
     </nav>
@@ -242,8 +243,8 @@ export default function LocalizacionFastLook({ productos, onAgregar, onIrAVenta,
     {indice && seccion === 'mercancia' && <LlegoMercancia productos={productos} indice={indice} instalado={!!panel} operar={operar} procesando={procesando} onLocalizar={verEnMapa} />}
     {indice && seccion === 'tareas' && <TareasUbicaciones productos={productos} productosPorId={productosPorId} indice={indice} esAdmin={esAdmin} modo="mias" onLocalizar={verEnMapa} onCambio={() => void cargar()} />}
     {indice && seccion === 'solicitudes' && esAdmin && <TareasUbicaciones productos={productos} productosPorId={productosPorId} indice={indice} esAdmin modo="admin" onLocalizar={verEnMapa} onCambio={() => void cargar()} />}
-    {indice && seccion === 'etiquetas' && esAdmin && <EtiquetasQR indice={indice} productosPorId={productosPorId} />}
-    {indice && seccion === 'etiquetas-productos' && esAdmin && <EtiquetasProductosPorZona indice={indice} productosPorId={productosPorId} />}
+    {indice && seccion === 'etiquetas' && <EtiquetasQR indice={indice} productosPorId={productosPorId} />}
+    {indice && seccion === 'etiquetas-productos' && <EtiquetasProductosPorZona indice={indice} productosPorId={productosPorId} />}
     {panel && indice && seccion === 'asignar' && panel.puede_asignar && <section className="fl-ubi-seccion">
       <p className="fl-ubi-nota">Asigna el primer lugar de un producto que todavía no tiene ubicación, en un compartimento existente. Cambiar o quitar una ubicación es sólo de KIKEADMIN. No cambia existencias, precios ni costos.</p>
       <AsignarPorCompartimento key={asignarN} panel={panel} indice={indice} productos={productos} productosPorId={productosPorId} operar={operar} productoInicial={productoAsignar} onProducto={setProductoAsignar} soloCrear />

@@ -1,14 +1,13 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { ArrowRightLeft, Camera, Eye, History, Pencil, Power, Star, Trash2 } from 'lucide-react'
+import { ArrowRightLeft, Eye, History, Pencil, Power, Star, Trash2 } from 'lucide-react'
 import { encabezadosUbicaciones, FotoUbicacion, type OperarUbicaciones } from '@/components/ubicaciones/comun'
 import AsignarPorCompartimento from '@/components/ubicaciones/AsignarPorCompartimento'
 import ImportarSh3d from '@/components/ubicaciones/ImportarSh3d'
 import OrganizarNombres from '@/components/ubicaciones/OrganizarNombres'
 import type { Producto } from '@/types'
 import type { CambioUbicacion, PanelUbicaciones, TipoUbicacion, Ubicacion } from '@/types/ubicaciones'
-import { crearVariantesImagenProducto } from '@/utils/imagenes'
 import { cuentaProvisionales } from '@/utils/nombresUbicaciones'
 import { descendientes, ETIQUETA_ROL, normalizarBusqueda, productosSinUbicacion, textoRuta, TIPOS_UBICACION, ubicacionesVacias, type IndiceUbicaciones } from '@/utils/ubicaciones'
 
@@ -37,7 +36,6 @@ export default function AdministrarUbicaciones({ panel, indice, productos, produ
   const [mover, setMover] = useState<Record<string, string>>({})
   const [notaResolucion, setNotaResolucion] = useState<Record<string, string>>({})
   const [historial, setHistorial] = useState<CambioUbicacion[] | null>(null)
-  const [subiendo, setSubiendo] = useState(false)
 
   const activas = useMemo(() => panel.ubicaciones.filter((u) => u.activa).sort((a, b) => textoRuta(indice, a.id).localeCompare(textoRuta(indice, b.id))), [panel, indice])
   const arbol = useMemo(() => {
@@ -67,19 +65,7 @@ export default function AdministrarUbicaciones({ panel, indice, productos, produ
       observaciones: form.observaciones || null, orden: Math.max(0, Math.min(100000, Number.parseInt(form.orden, 10) || 0)) } }, form.id ? 'Ubicación actualizada.' : 'Ubicación creada.')
     if (ok) setForm(null)
   }
-  const subirFoto = async (u: Ubicacion, archivo: File | undefined) => {
-    if (!archivo || subiendo) return
-    setSubiendo(true)
-    try {
-      const { principal, miniatura } = await crearVariantesImagenProducto(archivo)
-      const datos = new FormData(); datos.set('foto', principal); datos.set('miniatura', miniatura); datos.set('ubicacionId', u.id); datos.set('idempotencyKey', crypto.randomUUID())
-      const response = await fetch('/api/ubicaciones/fotos', { method: 'POST', headers: await encabezadosUbicaciones(), body: datos })
-      const body = await response.json().catch(() => null) as { mensaje?: string } | null
-      if (!response.ok) throw new Error(body?.mensaje || 'No fue posible subir la fotografía.')
-      await onRecargar()
-    } catch (e) { onError(e instanceof Error ? e.message : 'No fue posible subir la fotografía.') }
-    finally { setSubiendo(false) }
-  }
+  // Subir fotos de compartimientos está deshabilitado temporalmente. Los datos y el storage se conservan por si vuelven a activarse.
   // Un error que quedó de otra vista (p. ej. TIENE_PRODUCTOS al desactivar) no se arrastra al cambiar de vista; la validación sigue en la base.
   const cambiarVista = (v: Vista) => { setVista(v); onError('') }
   const alElegir = (p: Producto | null) => { setProducto(p); setAlias(p ? indice.alias.get(p.id) || '' : '') }
@@ -119,13 +105,11 @@ export default function AdministrarUbicaciones({ panel, indice, productos, produ
         <button type="button" className="fl-ubi-nodo-nombre" onClick={() => setSeleccion(seleccion === u.id ? '' : u.id)}><FotoUbicacion ubicacion={u} /><span><b>{u.codigo}</b> {u.nombre}<small>{TIPOS_UBICACION.find((t) => t.valor === u.tipo)?.etiqueta}{n ? ` · ${n} producto(s)` : ''}{u.activa ? '' : ' · INACTIVA'}</small></span></button>
         <div className="fl-ubi-acciones">
           <button type="button" aria-label={`Editar ${u.codigo}`} onClick={() => editar(u)}><Pencil /></button>
-          {u.activa && <label className="fl-ubi-subir" aria-label={`Foto de ${u.codigo}`}><Camera /><input type="file" accept="image/*" capture="environment" disabled={subiendo} onChange={(e) => { void subirFoto(u, e.target.files?.[0]); e.target.value = '' }} /></label>}
           <button type="button" aria-label={`Ver ${u.codigo} en el mapa`} onClick={() => onVer(u.id)}><Eye /></button>
           <button type="button" aria-label={u.activa ? `Desactivar ${u.codigo}` : `Reactivar ${u.codigo}`} disabled={procesando.has(`estado-${u.id}`)} onClick={() => (u.activa ? confirm(`¿Desactivar ${u.codigo}? No se borra nada.`) : true) && void operar(`estado-${u.id}`, { accion: 'estado', id: u.id, activa: !u.activa }, u.activa ? 'Ubicación desactivada.' : 'Ubicación reactivada.')}><Power /></button>
         </div>
       </div>
     })}</div>
-    {subiendo && <p className="fl-ubi-nota">Subiendo fotografía…</p>}
     {seleccionada && <div className="fl-ubi-lista">
       <h3>Productos en {seleccionada.codigo}</h3>
       {!(indice.porUbicacion.get(seleccionada.id) || []).length && <p className="fl-ubi-vacio">Vacía. Asigna productos desde «Asignar productos».</p>}

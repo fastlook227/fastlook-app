@@ -15,8 +15,9 @@ export async function matrizQr(contenido: string): Promise<boolean[][]> {
 
 const ANCHO = 100, ALTO = 50, COLUMNAS = 2, FILAS = 5
 const ANCHO_PRODUCTOS = 48 // mm disponibles en la columna izquierda para la lista
-const FUENTE_PRODUCTO = 5 // pt: compacto pero legible a 50 cm
-const PRODUCTOS_EN_ETIQUETA_MAX = 3 // líneas que caben entre el nombre y la ruta sin encimarse; el anexo lleva lo demás
+// Prioridad del dueño: legibilidad sobre cantidad. A 8pt sólo caben dos líneas entre el nombre y la ruta; el resto va al anexo.
+const FUENTE_PRODUCTO = 8
+const PRODUCTOS_EN_ETIQUETA_MAX = 2
 
 /** Formato visible: «FL-0125 · Tornillo de espejo». */
 const lineaProducto = (p: ProductoEnEtiqueta) => `${p.codigo} · ${p.nombre}`
@@ -24,18 +25,16 @@ const lineaProducto = (p: ProductoEnEtiqueta) => `${p.codigo} · ${p.nombre}`
 /**
  * Pinta la sección de productos dentro de la etiqueta. Devuelve cuántos productos no cupieron (0 = todo entró).
  * No corta nombres ni códigos: si una línea no cabe por ancho se manda al anexo, nunca con puntos suspensivos.
+ * Sin encabezado «PRODUCTOS · N»: a 8pt esa línea extra encimaría el nombre o la ruta. El total se infiere del anexo.
  */
 function renderProductosEnEtiqueta(doc: jsPDF, productos: ProductoEnEtiqueta[], x: number, y: number): number {
-  doc.setFont('helvetica', 'bold')
   if (!productos.length) {
-    doc.setFontSize(5.8); doc.setTextColor(220, 30, 38)
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(7); doc.setTextColor(220, 30, 38)
     doc.text('SIN PRODUCTOS REGISTRADOS', x, y)
     return 0
   }
-  doc.setFontSize(5.5); doc.setTextColor(220, 30, 38)
-  doc.text(`PRODUCTOS · ${productos.length}`, x, y)
-  doc.setFontSize(FUENTE_PRODUCTO); doc.setTextColor(25, 25, 25)
-  let cursorY = y + 1.6
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(FUENTE_PRODUCTO); doc.setTextColor(25, 25, 25)
+  let cursorY = y
   let mostrados = 0
   for (const p of productos) {
     if (mostrados >= PRODUCTOS_EN_ETIQUETA_MAX) break
@@ -46,7 +45,7 @@ function renderProductosEnEtiqueta(doc: jsPDF, productos: ProductoEnEtiqueta[], 
     const sobrantes = productos.length - mostrados - 1
     if (mostrados === PRODUCTOS_EN_ETIQUETA_MAX - 1 && sobrantes > 0) break
     doc.text(linea, x, cursorY)
-    cursorY += 1.5
+    cursorY += 3
     mostrados += 1
   }
   const sobrantes = productos.length - mostrados
