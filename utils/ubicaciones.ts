@@ -102,6 +102,43 @@ export const productosSinUbicacion = (productos: Producto[], indice: IndiceUbica
   productos.filter((p) => !p.archivado && !indice.porProducto.get(p.id)?.length)
 
 /**
+ * Productos vigentes bajo un mueble o zona: recorre los compartimentos descendientes en orden de ruta,
+ * deduplica por producto (una etiqueta por producto aunque esté en varios compartimentos) e ignora archivados.
+ * No filtra por stock: aun con stock 0 debe poder imprimirse una etiqueta. Sólo lectura.
+ */
+export function productosPorZona(
+  indice: IndiceUbicaciones,
+  productosPorId: ReadonlyMap<string, Producto>,
+  raizId: string,
+): { productos: Producto[]; porProductoUbicaciones: Map<string, string[]>; compartimientos: number } {
+  const idsDescendientes = descendientes(indice, raizId)
+  const ordenadas = [...idsDescendientes]
+    .map((id) => indice.porId.get(id))
+    .filter((u): u is Ubicacion => !!u && u.activa)
+    .sort((a, b) => a.codigo.localeCompare(b.codigo, 'es'))
+  const vistos = new Set<string>()
+  const productos: Producto[] = []
+  const porProductoUbicaciones = new Map<string, string[]>()
+  const compartimientosConProductos = new Set<string>()
+  for (const ubicacion of ordenadas) {
+    const asignaciones = indice.porUbicacion.get(ubicacion.id) || []
+    for (const a of asignaciones) {
+      const p = productosPorId.get(a.producto_id)
+      if (!p || p.archivado) continue
+      compartimientosConProductos.add(ubicacion.id)
+      const existentes = porProductoUbicaciones.get(a.producto_id)
+      if (existentes) {
+        if (!existentes.includes(ubicacion.codigo)) existentes.push(ubicacion.codigo)
+      } else {
+        porProductoUbicaciones.set(a.producto_id, [ubicacion.codigo])
+      }
+      if (!vistos.has(a.producto_id)) { vistos.add(a.producto_id); productos.push(p) }
+    }
+  }
+  return { productos, porProductoUbicaciones, compartimientos: compartimientosConProductos.size }
+}
+
+/**
  * Productos vigentes asignados a una ubicación, deduplicados por producto y ordenados por código FAST LOOK.
  * Se lee en el momento: si cambia una asignación, la siguiente llamada refleja el cambio.
  * Sólo lectura; nunca toca existencias, precios ni ventas.

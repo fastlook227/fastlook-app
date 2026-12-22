@@ -1,13 +1,14 @@
 'use client'
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Box, CheckCircle2, ClipboardList, Flag, ListTodo, Map as MapaIcono, MapPin, MapPinPlus, PackageSearch, QrCode, RefreshCw, ScanLine, Search, Settings2, ShoppingCart, Truck } from 'lucide-react'
+import { AlertTriangle, Box, CheckCircle2, ClipboardList, Flag, ListTodo, Map as MapaIcono, MapPin, MapPinPlus, PackageSearch, Printer, QrCode, RefreshCw, ScanLine, Search, Settings2, ShoppingCart, Truck } from 'lucide-react'
 import ImagenProducto from '@/components/ImagenProducto'
 import ScannerCodigoBarras from '@/components/codigos-barras/ScannerCodigoBarras'
 import MapaFastLook from '@/components/mapa3d/MapaFastLook'
 import { publicarPanelUbicaciones, type SolicitudUbicarProducto } from '@/components/ubicaciones/AccionesUbicacionProducto'
 import AdministrarUbicaciones from '@/components/ubicaciones/AdministrarUbicaciones'
 import AsignarPorCompartimento from '@/components/ubicaciones/AsignarPorCompartimento'
+import EtiquetasProductosPorZona from '@/components/ubicaciones/EtiquetasProductosPorZona'
 import EtiquetasQR from '@/components/ubicaciones/EtiquetasQR'
 import LlegoMercancia from '@/components/ubicaciones/LlegoMercancia'
 import TareasUbicaciones from '@/components/ubicaciones/TareasUbicaciones'
@@ -17,7 +18,7 @@ import type { AsignacionUbicacion, PanelUbicaciones, TipoReporteUbicacion } from
 import { buscarProductos, buscarUbicaciones, ETIQUETA_ROL, idUbicacionDeQr, indexarUbicaciones, textoConfirmacion, ubicacionesActivasDe } from '@/utils/ubicaciones'
 
 // El mapa 3D es la vista de las ubicaciones físicas (ya no hay «Explorar»): todo «ver ubicación» lleva al mapa.
-type Seccion = 'mapa' | 'buscar' | 'mercancia' | 'tareas' | 'solicitudes' | 'etiquetas' | 'asignar' | 'administrar'
+type Seccion = 'mapa' | 'buscar' | 'mercancia' | 'tareas' | 'solicitudes' | 'etiquetas' | 'etiquetas-productos' | 'asignar' | 'administrar'
 interface Props {
   productos: Producto[]
   onAgregar: (producto: Producto) => { ok: boolean; mensaje: string }
@@ -210,6 +211,7 @@ export default function LocalizacionFastLook({ productos, onAgregar, onIrAVenta,
       {pestana('tareas', ListTodo, 'Mis tareas')}
       {esAdmin && pestana('solicitudes', ClipboardList, 'Solicitudes')}
       {esAdmin && pestana('etiquetas', QrCode, 'Etiquetas QR')}
+      {esAdmin && pestana('etiquetas-productos', Printer, 'Etiquetas por zona')}
       {panel?.puede_asignar && pestana('asignar', MapPinPlus, 'Asignar lugar')}
       {esAdmin && pestana('administrar', Settings2, 'Administrar', reportesAbiertos > 0 && <em>{reportesAbiertos}</em>)}
     </nav>
@@ -241,6 +243,7 @@ export default function LocalizacionFastLook({ productos, onAgregar, onIrAVenta,
     {indice && seccion === 'tareas' && <TareasUbicaciones productos={productos} productosPorId={productosPorId} indice={indice} esAdmin={esAdmin} modo="mias" onLocalizar={verEnMapa} onCambio={() => void cargar()} />}
     {indice && seccion === 'solicitudes' && esAdmin && <TareasUbicaciones productos={productos} productosPorId={productosPorId} indice={indice} esAdmin modo="admin" onLocalizar={verEnMapa} onCambio={() => void cargar()} />}
     {indice && seccion === 'etiquetas' && esAdmin && <EtiquetasQR indice={indice} productosPorId={productosPorId} />}
+    {indice && seccion === 'etiquetas-productos' && esAdmin && <EtiquetasProductosPorZona indice={indice} productosPorId={productosPorId} />}
     {panel && indice && seccion === 'asignar' && panel.puede_asignar && <section className="fl-ubi-seccion">
       <p className="fl-ubi-nota">Asigna el primer lugar de un producto que todavía no tiene ubicación, en un compartimento existente. Cambiar o quitar una ubicación es sólo de KIKEADMIN. No cambia existencias, precios ni costos.</p>
       <AsignarPorCompartimento key={asignarN} panel={panel} indice={indice} productos={productos} productosPorId={productosPorId} operar={operar} productoInicial={productoAsignar} onProducto={setProductoAsignar} soloCrear />

@@ -95,6 +95,54 @@ test('productosDeUbicacion: vacío, uno, varios, archivado se ignora y el produc
   assert.equal(U.productosDeUbicacion(repetidas, porId, 'A2').filter((p) => p.codigo === 'FL-01').length, 1)
 })
 
+test('productosPorZona: agrupa bajo un mueble, deduplica, incluye stock 0, ignora archivados y lista todas las ubicaciones', () => {
+  const porId = new Map(PRODUCTOS.map((p) => [p.id, p]))
+  // V1 abarca el compartimento A2. El producto 01 también está en Z7, pero Z7 NO está bajo V1 → sólo A2 para esa vuelta.
+  const bajoV1 = U.productosPorZona(indice, porId, 'V1')
+  assert.deepEqual(bajoV1.productos.map((p) => p.id).sort(), ['01', '02'])
+  assert.equal(bajoV1.compartimientos, 1) // A2 es el único con productos
+  assert.deepEqual(bajoV1.porProductoUbicaciones.get('01'), ['V1-A2'])
+  // Producto con stock 0 (02) sí aparece.
+  assert.ok(bajoV1.productos.some((p) => p.id === '02'))
+  // FL (raíz del establecimiento) ve TODO: 01 aparece en A2 y en Z7, pero deduplicado y con ambas ubicaciones listadas.
+  const todo = U.productosPorZona(indice, porId, 'L')
+  const ids01 = todo.productos.filter((p) => p.id === '01')
+  assert.equal(ids01.length, 1, 'un producto asignado a varias ubicaciones aparece una sola vez')
+  assert.deepEqual(todo.porProductoUbicaciones.get('01')!.sort(), ['V1-A2', 'Z7'])
+  // El archivado (04) no entra aunque se lo asigne.
+  const conArchivado = U.indexarUbicaciones({ ...PANEL, asignaciones: [...PANEL.asignaciones, { id: 'ax', ubicacion_id: 'A2', producto_id: '04', rol: 'ALMACEN', notas: null, confirmado_at: null, confirmado_por_nombre: null }] })
+  assert.ok(!U.productosPorZona(conArchivado, porId, 'V1').productos.some((p) => p.id === '04'))
+  // Zona vacía: ni productos ni compartimentos con contenido.
+  const vacia = U.productosPorZona(indice, porId, 'E6')
+  assert.equal(vacia.productos.length, 0); assert.equal(vacia.compartimientos, 0)
+  // Zona con un solo compartimento (Z7 es hoja activa con un producto).
+  const z7 = U.productosPorZona(indice, porId, 'Z7')
+  assert.equal(z7.productos.length, 1); assert.equal(z7.productos[0].id, '01')
+  // Lecturas sucesivas: si cambia una asignación, la siguiente llamada lo refleja (nunca modifica inventario).
+  const antes = U.productosPorZona(indice, porId, 'L').productos.length
+  const nuevo = U.indexarUbicaciones({ ...PANEL, asignaciones: [...PANEL.asignaciones, { id: 'ay', ubicacion_id: 'E6', producto_id: '05', rol: 'PRINCIPAL', notas: null, confirmado_at: null, confirmado_por_nombre: null }] })
+  assert.equal(U.productosPorZona(nuevo, porId, 'L').productos.length, antes + 1)
+  // Sanidad: la función no muta PRODUCTOS, PANEL ni los productos devueltos.
+  assert.equal(PRODUCTOS[0].stock, 3)
+  assert.equal(PRODUCTOS[1].stock, 0)
+})
+
+test('EtiquetasProductosPorZona: reutiliza el selector/generador existente, admin-only, sin tocar inventario', () => {
+  const nuevo = fuente('components/ubicaciones/EtiquetasProductosPorZona.tsx')
+  const pagina = fuente('components/ubicaciones/LocalizacionFastLook.tsx')
+  // Reutiliza el modal y el generador ya existentes; NO crea otro PDF.
+  assert.match(nuevo, /from '@\/components\/codigos-barras\/SelectorPDFProductos'/)
+  assert.match(nuevo, /productosPorZona/)
+  // El selector recibe preselección total y las ubicaciones por producto para la vista previa.
+  assert.match(nuevo, /seleccionInicial=\{new Set\(datosZona\.productos\.map/)
+  assert.match(nuevo, /ubicacionesPorProducto=\{datosZona\.porProductoUbicaciones\}/)
+  // La sección es admin-only.
+  assert.match(pagina, /esAdmin && pestana\('etiquetas-productos'/)
+  assert.match(pagina, /seccion === 'etiquetas-productos' && esAdmin/)
+  // Nunca abre tablas sensibles ni toca stock/precio desde este archivo.
+  assert.doesNotMatch(nuevo, /from\('productos'\)|operar_producto_admin|stock\s*:|precio\s*:|actualizar_stock/)
+})
+
 test('pdfEtiquetasUbicaciones: imprime la sección de productos, anuncia vacíos y marca el anexo cuando sobran', () => {
   const pdf = fuente('utils/pdfEtiquetasUbicaciones.ts')
   assert.match(pdf, /interface EtiquetaUbicacion \{[\s\S]*?productos\?/, 'la etiqueta puede llevar productos')

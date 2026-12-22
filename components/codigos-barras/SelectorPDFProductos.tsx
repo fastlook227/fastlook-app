@@ -20,15 +20,21 @@ import {
   type ModoPDFCodigosBarras,
 } from '@/utils/seleccionCodigosBarras'
 
-export default function SelectorPDFProductos({ productos, onCerrar, onAsignarFaltantes, onImprimirTermica }: {
+export default function SelectorPDFProductos({ productos, onCerrar, onAsignarFaltantes, onImprimirTermica, seleccionInicial, ubicacionesPorProducto, subtitulo }: {
   productos: Producto[]
   onCerrar: () => void
   onAsignarFaltantes: () => void
   // Sólo en la computadora con impresora térmica. Sin código de barras se usa la clave (Code 128): no exige asignar.
   onImprimirTermica?: (productos: Producto[]) => void
+  // Ids preseleccionados al abrir (p.ej. todos los productos de una zona). Si no se pasa, inicia vacío.
+  seleccionInicial?: ReadonlySet<string>
+  // Códigos de ubicación en los que aparece cada producto, para mostrar bajo cada fila. Lectura.
+  ubicacionesPorProducto?: ReadonlyMap<string, readonly string[]>
+  // Encabezado secundario, p.ej. el nombre del mueble o zona desde donde se abrió.
+  subtitulo?: string
 }) {
   const [busqueda, setBusqueda] = useState('')
-  const [seleccionados, setSeleccionados] = useState<Set<string>>(new Set())
+  const [seleccionados, setSeleccionados] = useState<Set<string>>(() => new Set(seleccionInicial ?? []))
   const [cantidades, setCantidades] = useState<Record<string, number>>({})
   const [modo, setModo] = useState<ModoPDFCodigosBarras>('clasico')
   const [generando, setGenerando] = useState(false)
@@ -70,7 +76,7 @@ export default function SelectorPDFProductos({ productos, onCerrar, onAsignarFal
 
   return <div className="fl-product-barcode-pdf-backdrop" role="presentation" onMouseDown={(evento) => { if (evento.target === evento.currentTarget && !generando) onCerrar() }}>
     <section className="fl-product-barcode-pdf-dialog" role="dialog" aria-modal="true" aria-labelledby="titulo-pdf-productos">
-      <header><div><span>FAST LOOK · INVENTARIO</span><h2 id="titulo-pdf-productos">Códigos de barras de productos PDF</h2><p>Visibles: <b>{visibles.length}</b> · Seleccionados totales: <b>{productosSeleccionados.length}</b> · Etiquetas a imprimir: <b>{totalEtiquetas}</b> · Páginas: <b>{paginas}</b></p></div><button type="button" aria-label="Cerrar" onClick={onCerrar} disabled={generando}><X size={21} /></button></header>
+      <header><div><span>FAST LOOK · INVENTARIO</span><h2 id="titulo-pdf-productos">Códigos de barras de productos PDF</h2>{subtitulo && <p className="fl-product-barcode-pdf-subtitle">{subtitulo}</p>}<p>Visibles: <b>{visibles.length}</b> · Seleccionados totales: <b>{productosSeleccionados.length}</b> · Etiquetas a imprimir: <b>{totalEtiquetas}</b> · Páginas: <b>{paginas}</b></p></div><button type="button" aria-label="Cerrar" onClick={onCerrar} disabled={generando}><X size={21} /></button></header>
       <div className="fl-product-barcode-pdf-search"><Search size={18} /><input value={busqueda} onChange={(evento) => setBusqueda(evento.target.value)} placeholder="Buscar por nombre, código Fast Look o código de barras" /></div>
       <div className="fl-product-barcode-pdf-actions">
         <button type="button" onClick={() => setSeleccionados((actuales) => agregarIdsSeleccionados(actuales, visibles))}><CheckSquare size={17} />Seleccionar visibles</button>
@@ -82,7 +88,7 @@ export default function SelectorPDFProductos({ productos, onCerrar, onAsignarFal
         {visibles.map((producto) => <label key={producto.id} className={seleccionados.has(producto.id) ? 'is-selected' : ''}>
           <input type="checkbox" checked={seleccionados.has(producto.id)} onChange={() => setSeleccionados((actuales) => alternarIdSeleccionado(actuales, producto.id))} />
           <span className="fl-product-barcode-pdf-thumb">{producto.imagen_url ? <ImagenProducto src={producto.imagen_url} miniatura={producto.imagen_thumbnail_url} usarPrincipal={producto.usar_imagen_principal} alt="" /> : <ImageOff size={22} aria-label="Sin imagen" />}</span>
-          <span className="fl-product-barcode-pdf-data"><strong>{producto.nombre}</strong><small>Código Fast Look: {producto.codigo}</small><small>Código de barras: {producto.codigo_barras ?? 'Sin código'}</small></span>
+          <span className="fl-product-barcode-pdf-data"><strong>{producto.nombre}</strong><small>Código Fast Look: {producto.codigo}</small><small>Código de barras: {producto.codigo_barras ?? 'Sin código'}</small>{ubicacionesPorProducto?.get(producto.id)?.length ? <small className="fl-product-barcode-pdf-ubis">En: {ubicacionesPorProducto.get(producto.id)!.join(', ')}</small> : null}</span>
           {seleccionados.has(producto.id) && <span className="fl-product-barcode-pdf-qty" onClick={(evento) => evento.preventDefault()}>
             <button type="button" aria-label="Disminuir copias" onClick={(evento) => { evento.preventDefault(); evento.stopPropagation(); ajustarCantidad(producto.id, obtenerCantidad(producto.id) - 1) }} disabled={obtenerCantidad(producto.id) <= CANTIDAD_ETIQUETAS_MIN}><Minus size={14} /></button>
             <input type="number" inputMode="numeric" min={CANTIDAD_ETIQUETAS_MIN} max={CANTIDAD_ETIQUETAS_MAX} value={obtenerCantidad(producto.id)} aria-label={`Copias de ${producto.nombre}`} onClick={(evento) => evento.stopPropagation()} onChange={(evento) => ajustarCantidad(producto.id, Number.parseInt(evento.target.value, 10))} />
