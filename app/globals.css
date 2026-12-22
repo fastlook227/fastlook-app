@@ -1828,6 +1828,14 @@ button.fl-ubi-fila{cursor:pointer}.fl-ubi-fila>div:not(.fl-ubi-acciones){display
 .fl-ubi-editar{scroll-margin-top:calc(var(--fl-header-height) + 12px);scroll-margin-bottom:calc(var(--fl-mobile-nav-height) + 24px)}
 /* Mientras «Editar datos» está abierto el carrito flotante no tapa el formulario; sólo se oculta (sigue montado, con su contenido y posición; nunca display:none, ver carrito-flotante.test). */
 body:has(.fl-mapa.editando) .fl-global-cart{visibility:hidden}
+.fl-mapa-elegir{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:4;max-width:min(90%,340px);display:grid;gap:8px;padding:12px 14px;background:#fff;border:2px solid var(--fl-red);border-radius:12px;box-shadow:0 10px 24px rgba(0,0,0,.18)}
+.fl-mapa-elegir ul{list-style:none;padding:0;margin:0;display:grid;gap:6px;max-height:40vh;overflow:auto}
+.fl-mapa-elegir li button{display:inline-flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:6px 10px;background:var(--fl-red);color:#fff;border:0;border-radius:10px;cursor:pointer;font-size:.95rem}
+.fl-mapa-elegir-cerrar{display:inline-flex;align-items:center;gap:6px;justify-self:end;padding:6px 10px;background:transparent;color:var(--fl-gray-700);border:1px solid var(--fl-gray-300);border-radius:8px;cursor:pointer}
+.fl-mapa-sin-pos{margin-top:8px;padding:10px;background:#fff;border:1px solid var(--fl-gray-300);border-radius:10px}
+.fl-mapa-sin-pos summary{cursor:pointer;font-weight:600}
+.fl-mapa-sin-pos-lista{list-style:none;padding:0;margin:8px 0 0;display:grid;gap:4px;max-height:35vh;overflow:auto}
+.fl-mapa-sin-pos-lista li button{display:inline-flex;align-items:center;gap:6px;width:100%;min-height:40px;padding:6px 10px;background:transparent;color:var(--fl-gray-900);border:1px solid var(--fl-gray-300);border-radius:8px;cursor:pointer}
 .fl-imp-grupo s{color:var(--fl-gray-700)}
 @media(max-width:900px){.fl-mapa.editando .fl-mapa-escena{position:sticky;top:var(--fl-header-height);z-index:5;height:34vh;min-height:220px}.fl-mapa.editando .fl-ubi-editar{scroll-margin-top:calc(var(--fl-header-height) + max(34vh,220px) + 12px)}.fl-ubi-editar input,.fl-ubi-editar textarea,.fl-ubi-editar select{font-size:16px}}
 .fl-ubi-agregar{display:grid;gap:10px;padding:12px;background:#fff;border:2px solid var(--fl-red);border-radius:12px}.fl-ubi-agregar>header{display:flex;align-items:center;justify-content:space-between}
@@ -1841,8 +1849,8 @@ body:has(.fl-mapa.editando) .fl-global-cart{visibility:hidden}
 .fl-ubi-agregar-guardados{display:grid;gap:4px;margin:0;padding:8px 10px;list-style:none;background:#e7f6ec;border-radius:10px;font-weight:700}.fl-ubi-agregar-guardados li{display:flex;align-items:center;gap:6px}.fl-ubi-agregar-guardados svg{flex:none;width:18px;height:18px;color:#1d7a3a}
 .fl-ubi-agregar-guardados li.fallo{color:#9a1a1a}.fl-ubi-agregar-guardados li.fallo svg{color:#9a1a1a}
 .fl-ubi-agregar-resultados button .fl-ubi-fila-img,.fl-ubi-agregar-fila .fl-ubi-fila-img,.fl-ubi-agregar-elegido .fl-ubi-fila-img{width:44px;height:44px;flex:none}
-.fl-ubi-agregar-modo{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.fl-ubi-agregar-modo button{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:8px 12px;background:#fff;border:1px solid var(--fl-gray-500);border-radius:10px;font:inherit;font-weight:700;cursor:pointer}
-.fl-ubi-agregar-modo button.activo{color:#fff;background:var(--fl-red);border-color:var(--fl-red)}.fl-ubi-agregar-modo small{color:var(--fl-gray-700)}
+.fl-ubi-agregar-barra{position:sticky;bottom:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px;margin:4px -12px -12px;background:#fff;border-top:1px solid var(--fl-gray-300);border-radius:0 0 12px 12px}.fl-ubi-agregar-barra strong{flex:1 1 auto}
+.fl-ubi-agregar-barra .primario{min-height:48px}
 .fl-ubi-agregar-fila{display:flex;align-items:center;gap:8px;width:100%;min-height:52px;padding:8px 10px;background:var(--fl-gray-100);border:1px solid var(--fl-gray-300);border-radius:10px;cursor:pointer}
 .fl-ubi-agregar-fila input[type=checkbox]{width:22px;height:22px;flex:none}.fl-ubi-agregar-fila>span{display:grid;flex:1 1 180px}.fl-ubi-agregar-fila small{color:var(--fl-gray-700)}
 .fl-ubi-agregar-fila em{flex:none;padding:2px 8px;font-style:normal;font-size:.8rem;font-weight:800;background:#fff3cd;border-radius:999px}

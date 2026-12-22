@@ -2,7 +2,7 @@
 
 import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Box, Crosshair, Footprints, Link2, Link2Off, Map as MapaIcono, MapPin, RefreshCw, ShoppingCart, X } from 'lucide-react'
+import { Box, Crosshair, Eye, EyeOff, Footprints, Link2, Link2Off, Map as MapaIcono, MapPin, RefreshCw, ShoppingCart, X } from 'lucide-react'
 import PlanoMapa2D from '@/components/mapa3d/PlanoMapa2D'
 import type { SolicitudMapa } from '@/components/mapa3d/VisorMapa3D'
 import AgregarProductosUbicacion from '@/components/ubicaciones/AgregarProductosUbicacion'
@@ -13,7 +13,7 @@ import type { PanelUbicaciones, RolUbicacion, Ubicacion } from '@/types/ubicacio
 import { esCodigoProvisional } from '@/utils/importadorSh3d'
 import { esSeleccionable, nombreMueble, RUTA_MAPA_3D, type DistribucionMapa, type MuebleSh3d } from '@/utils/mapa3d'
 import {
-  descendientes, destinosDesde, ETIQUETA_ROL, marcadoresMapa, referenciaMapaDe, textoConfirmacion, textoRuta, ubicacionesDeObjeto, type IndiceUbicaciones,
+  compartimentosInvisibles, descendientes, destinosDesde, ETIQUETA_ROL, marcadoresMapa, referenciaMapaDe, textoConfirmacion, textoRuta, ubicacionesDeObjeto, type IndiceUbicaciones,
 } from '@/utils/ubicaciones'
 
 const VisorMapa3D = dynamic(() => import('@/components/mapa3d/VisorMapa3D'), {
@@ -70,7 +70,21 @@ export default function MapaFastLook({ panel, indice, productos, productosPorId,
     return mapa
   }, [indice])
   const [focoUbicacion, setFocoUbicacion] = useState<string | null>(null)
+  const [marcarInvisibles, setMarcarInvisibles] = useState(false)
   const marcadores = useMemo(() => indice ? marcadoresMapa(indice).map((m) => ({ ...m, destacado: m.id === focoUbicacion })) : [], [indice, focoUbicacion])
+  const invisibles = useMemo(() => indice && distribucion ? compartimentosInvisibles(indice, distribucion) : { conContorno: [], sinPosicion: [] }, [indice, distribucion])
+  // Un contorno por mueble (no por compartimento): si dos compartimentos heredan la misma caja, van juntos y la UI pide elegir.
+  const contornos = useMemo(() => {
+    if (!marcarInvisibles) return []
+    const porMueble = new Map<string, { caja: MuebleSh3d; ubicaciones: { id: string; codigo: string }[] }>()
+    for (const { ubicacion, mueble } of invisibles.conContorno) {
+      const grupo = porMueble.get(mueble.id) ?? { caja: mueble, ubicaciones: [] }
+      grupo.ubicaciones.push({ id: ubicacion.id, codigo: ubicacion.codigo })
+      porMueble.set(mueble.id, grupo)
+    }
+    return [...porMueble.values()].map((g) => ({ caja: g.caja, ubicaciones: g.ubicaciones, destacado: g.ubicaciones.some((u) => u.id === focoUbicacion) }))
+  }, [marcarInvisibles, invisibles, focoUbicacion])
+  const [elegirInvisible, setElegirInvisible] = useState<{ id: string; codigo: string }[] | null>(null)
 
   // Una búsqueda o un QR pide mostrar una ubicación: se enfoca su mueble (o el de la ubicación superior) y su marcador.
   useEffect(() => {
@@ -88,6 +102,19 @@ export default function MapaFastLook({ panel, indice, productos, productosPorId,
 
   const alSeleccionar = useCallback((mueble: MuebleSh3d | null) => setSeleccion(mueble), [])
   const alAviso = useCallback((mensaje: string) => setAviso(mensaje), [])
+  const abrirInvisible = useCallback((ubicacionId: string) => {
+    if (!indice || !distribucion) return
+    const ref = referenciaMapaDe(indice, ubicacionId)
+    const mueble = ref?.objeto_id ? distribucion.muebles.find((m) => m.id === ref.objeto_id) ?? null : null
+    setFocoUbicacion(ubicacionId)
+    setSeleccion(mueble)
+    setElegirInvisible(null)
+    setAviso('')
+  }, [indice, distribucion])
+  const alContorno = useCallback((ubis: { id: string; codigo: string }[]) => {
+    if (ubis.length === 1) abrirInvisible(ubis[0].id)
+    else if (ubis.length > 1) setElegirInvisible(ubis)
+  }, [abrirInvisible])
 
   // Un objeto sin ubicación propia dentro de un grupo de Sweet Home 3D muestra la del grupo (p. ej. la vitrina dentro del grupo «V1 | Vitrina 1»).
   const vinculadas = useMemo(() => {
@@ -140,6 +167,10 @@ export default function MapaFastLook({ panel, indice, productos, productosPorId,
       <div className="fl-ubi-acciones">
         <button type="button" className={vista === '3d' ? 'primario' : ''} onClick={() => { setVista('3d'); setAvisoVista('') }} disabled={!soportaWebGL()}><Box /> 3D</button>
         <button type="button" className={vista === '2d' ? 'primario' : ''} onClick={() => setVista('2d')}><MapaIcono /> Plano</button>
+        {indice && (invisibles.conContorno.length > 0 || invisibles.sinPosicion.length > 0) && <button type="button" aria-pressed={marcarInvisibles}
+          className={marcarInvisibles ? 'primario' : ''} onClick={() => setMarcarInvisibles((v) => !v)}
+          title="Marca con contorno punteado los compartimientos registrados sin un volumen propio en el modelo 3D">
+          {marcarInvisibles ? <EyeOff /> : <Eye />} Marcar compartimentos invisibles{invisibles.conContorno.length ? ` (${invisibles.conContorno.length})` : ''}</button>}
       </div>
       <small>Modelo real: {distribucion.fuente} · {distribucion.muebles.filter((m) => m.tipo === 'MUEBLE').length} muebles · medidas en cm
         · Marco de puerta y cilindro: Emmanuel Puybaret / Sweet Home 3D, <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noreferrer">CC-BY 3.0</a></small>
@@ -150,9 +181,24 @@ export default function MapaFastLook({ panel, indice, productos, productosPorId,
     <div className="fl-mapa-cuerpo">
       <div className="fl-mapa-escena">
         {vista === '3d'
-          ? <VisorMapa3D distribucion={distribucion} encabezados={encabezados} solicitud={solicitud} marcadores={marcadores} onSeleccion={alSeleccionar} onAviso={alAviso}
+          ? <VisorMapa3D distribucion={distribucion} encabezados={encabezados} solicitud={solicitud} marcadores={marcadores} contornos={contornos}
+              onSeleccion={alSeleccionar} onContorno={alContorno} onAviso={alAviso}
               onFallo={(mensaje) => { setVista('2d'); setAvisoVista(`No se pudo mostrar el 3D (${mensaje}). Se muestra el plano.`) }} />
           : <PlanoMapa2D distribucion={distribucion} seleccionId={seleccion?.id ?? null} codigos={codigos} marcadores={marcadores} onSeleccion={(m) => setSeleccion(m)} />}
+        {elegirInvisible && <div className="fl-mapa-elegir" role="dialog" aria-label="Elegir compartimento">
+          <strong>Varios compartimentos ocupan este espacio:</strong>
+          <ul>{elegirInvisible.map((u) => <li key={u.id}>
+            <button type="button" onClick={() => abrirInvisible(u.id)}><MapPin /> {u.codigo}</button></li>)}</ul>
+          <button type="button" className="fl-mapa-elegir-cerrar" onClick={() => setElegirInvisible(null)} aria-label="Cancelar"><X /> Cancelar</button>
+        </div>}
+        {marcarInvisibles && invisibles.sinPosicion.length > 0 && <details className="fl-mapa-sin-pos" open>
+          <summary>Sin posición 3D ({invisibles.sinPosicion.length})</summary>
+          <p className="fl-ubi-nota">Compartimientos registrados sin referencia a un mueble del modelo. No se pueden dibujar hasta que se vinculen desde «Importar Sweet Home 3D».</p>
+          <ul className="fl-mapa-sin-pos-lista">{invisibles.sinPosicion.map((u) => <li key={u.id}>
+            <button type="button" onClick={() => { setFocoUbicacion(u.id); setAviso(`${u.codigo}: aún no está vinculada a un objeto del mapa.`) }}>
+              <MapPin /> {u.codigo} · {u.nombre}
+            </button></li>)}</ul>
+        </details>}
       </div>
       {seleccion && <aside className="fl-mapa-panel" aria-label="Mueble seleccionado">
         <header><div><span className="fl-ubi-tipo">{seleccion.tipo === 'PUERTA' ? 'Puerta' : seleccion.tipo === 'VOLUMEN' ? 'Compartimento' : 'Mueble'}</span><h3>{nombreMueble(seleccion.nombre)}</h3>

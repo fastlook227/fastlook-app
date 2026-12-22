@@ -212,6 +212,56 @@ test('mapa: un compartimento hereda el mueble de su ubicación superior; marcado
   assert.deepEqual(U.marcadoresMapa(i), [{ id: 'A3', punto: [10, 80, 20] }])
 })
 
+test('compartimentos invisibles: reutilizan la caja del mueble que los contiene (jamás inventada) y los huérfanos se listan aparte', () => {
+  const caja = (id: string, extra: Record<string, unknown> = {}) =>
+    ({ id, nombre: id, catalogo: null, tipo: 'MUEBLE', modelo: null, x: 100, y: 200, elevacion: 0, angulo: 0, ancho: 80, profundo: 40, alto: 180, espejo: false, color: null, ...extra })
+  const distribucion = { version: 1, fuente: 't', sha256: '', unidades: 'cm', alto_paredes: 240, ambiente: { suelo: '#fff', cielo: '#fff' },
+    camaras: { observador: null, aerea: null }, paredes: [],
+    muebles: [caja('M1'), caja('V1', { tipo: 'VOLUMEN' }), caja('M2'), caja('G3', { tipo: 'GRUPO' })] }
+  const ref = (objeto_id: string) => ({ version: 1, objeto_id })
+  const indiceCI = U.indexarUbicaciones({ ...PANEL, ubicaciones: [
+    ubi('L', 'FL', null, { tipo: 'ESTABLECIMIENTO' }),
+    ubi('Zvol', 'Z-VOL', 'L', { tipo: 'COMPARTIMENTO', referencia_3d: ref('V1') }),         // ya visible como VOLUMEN: excluido
+    ubi('Z1', 'Z-ALFA', 'L', { tipo: 'COMPARTIMENTO', referencia_3d: ref('M1') }),           // dibujar contorno sobre M1
+    ubi('Z2', 'Z-ZETA', 'L', { tipo: 'COMPARTIMENTO', referencia_3d: ref('M2') }),           // dibujar contorno sobre M2
+    ubi('Z3', 'Z-GAMA', 'L', { tipo: 'COMPARTIMENTO', referencia_3d: ref('G3') }),           // GRUPO también sirve
+    ubi('Zh', 'Z-HER', 'Z1', { tipo: 'COMPARTIMENTO' }),                                      // hereda M1 del padre
+    ubi('Zorf', 'Z-ORFA', 'L', { tipo: 'COMPARTIMENTO', referencia_3d: ref('MX') }),         // objeto ausente del modelo: sin posición
+    ubi('Zsin', 'Z-SIN', 'L', { tipo: 'COMPARTIMENTO' }),                                     // sin referencia: sin posición
+    ubi('Zoff', 'Z-OFF', 'L', { tipo: 'COMPARTIMENTO', activa: false, referencia_3d: ref('M1') }), // inactiva: no se marca
+    ubi('Mno', 'Mno', 'L', { referencia_3d: ref('M1') }),                                     // MUEBLE (no compartimento): no se marca
+  ] })
+  const r = U.compartimentosInvisibles(indiceCI, distribucion as unknown as import('../utils/mapa3d.ts').DistribucionMapa)
+  assert.deepEqual(r.conContorno.map((c: { ubicacion: Ubicacion }) => c.ubicacion.codigo), ['Z-ALFA', 'Z-GAMA', 'Z-HER', 'Z-ZETA'], 'ordenados por código; incluye herencia y GRUPO')
+  assert.ok(!r.conContorno.some((c: { ubicacion: Ubicacion }) => c.ubicacion.codigo === 'Z-VOL'), 'VOLUMEN se dibuja como caja clickable, no como contorno')
+  assert.equal(r.conContorno.find((c: { ubicacion: Ubicacion }) => c.ubicacion.codigo === 'Z-HER')!.mueble.id, 'M1', 'un compartimento sin referencia propia hereda la del padre')
+  assert.deepEqual(r.sinPosicion.map((u: Ubicacion) => u.codigo), ['Z-ORFA', 'Z-SIN'])
+})
+
+test('mapa invisible UI: el motor expone contornos agrupados por mueble; MapaFastLook los dibuja y pide elegir cuando se superponen', () => {
+  const motor = fuente('components/mapa3d/motorMapa3D.ts')
+  assert.match(motor, /export interface ContornoMapa\b/, 'tipo exportado')
+  assert.match(motor, /onContorno\?:\s*\(ubicaciones:\s*\{\s*id:\s*string;\s*codigo:\s*string\s*\}\[\]\)\s*=>\s*void/,
+    'el callback entrega la lista de ubicaciones del contorno (puede ser >1 si comparten mueble)')
+  assert.match(motor, /contornos:\s*\(lista:\s*ContornoMapa\[\]\)\s*=>\s*void/)
+  assert.match(motor, /LineDashedMaterial/, 'contorno punteado')
+  assert.match(motor, /grupoContornos/, 'grupo independiente para apagarlos')
+  assert.match(motor, /contornoPick/, 'caja transparente clicable')
+  const visor = fuente('components/mapa3d/VisorMapa3D.tsx')
+  assert.match(visor, /contornos\?:\s*ContornoMapa\[\]/)
+  assert.match(visor, /motor\.current\?\.contornos\(contornos\s*\?\?\s*\[\]\)/)
+  const mapa = fuente('components/mapa3d/MapaFastLook.tsx')
+  assert.match(mapa, /compartimentosInvisibles\(indice,\s*distribucion\)/)
+  assert.match(mapa, /marcarInvisibles/)
+  assert.match(mapa, /Sin posición 3D/)
+  // Un contorno por mueble, no por compartimento: dos ubicaciones que heredan la misma caja comparten contorno y la UI pide elegir.
+  assert.match(mapa, /porMueble\s*=\s*new Map/, 'agrupa por mueble')
+  assert.match(mapa, /elegirInvisible/, 'estado del selector contextual')
+  assert.match(mapa, /Varios compartimentos ocupan este espacio/, 'texto del diálogo')
+  assert.match(mapa, /ubis\.length\s*===\s*1/, 'una sola ubicación entra directo; varias → diálogo')
+  assert.doesNotMatch(mapa, /x:\s*0[.,]\s*y:\s*0/, 'nunca se inventan coordenadas')
+})
+
 test('ubicaciones anteriores: productos.ubicacion no se muestra; el visor 3D sólo se carga bajo demanda', () => {
   const ui = ['components/ubicaciones/LocalizacionFastLook.tsx', 'components/ubicaciones/LlegoMercancia.tsx', 'components/ubicaciones/TareasUbicaciones.tsx', 'components/mapa3d/MapaFastLook.tsx', 'components/ubicaciones/AgregarProductosUbicacion.tsx'].map(fuente).join('\n')
   assert.doesNotMatch(ui, /\b(producto|p|exacto)\.ubicacion\b/, 'nunca lee producto.ubicacion')
@@ -246,22 +296,27 @@ test('etiquetas: dirección oficial fija; el API sólo llama RPC instaladas por 
   for (const f of llamadas) assert.ok(!f.startsWith('_'), `${f}: nunca una función interna`)
 })
 
-test('multiselección: lote reutiliza el payload de «asignar», deduplica (producto, ubicación), reporta parciales y no toca inventario', () => {
+test('multiselección: por defecto (sin toggle) salvo en «sólo crear», conserva selección al buscar, dedupe por (producto, ubicación) y reporta parciales', () => {
   const ui = fuente('components/ubicaciones/AgregarProductosUbicacion.tsx')
-  // Toggle de modo lote con pestaña accesible; chips con botón para quitar antes de guardar.
-  assert.match(ui, /setModoLote/)
+  // Multiselección por defecto: se deriva directamente de `soloCrear`; ya no existe un estado/toggle `modoLote`.
+  assert.match(ui, /const modoLote = !soloCrear/)
+  assert.doesNotMatch(ui, /setModoLote|useState\(false\).*modoLote/)
+  // Casilla visible por fila + chips removibles con miniatura + contador antes del botón de asignar.
+  assert.match(ui, /type="checkbox" checked=\{marcado\}/)
   assert.match(ui, /fl-ubi-agregar-chips/)
+  assert.match(ui, /\{seleccionados\.size\} seleccionado\(s\)/)
   assert.match(ui, /Asignar \{seleccionados\.size \|\| 0\} producto\(s\) a \{codigoDe\(destino\)\}/)
   // Protección contra doble clic: loteOcupado bloquea el botón mientras itera.
   assert.match(ui, /loteOcupado/)
   assert.match(ui, /setLoteOcupado\(true\)[\s\S]*setLoteOcupado\(false\)/)
   // Dedupe por (producto, ubicación) antes de llamar al servidor: no duplica asignaciones.
   assert.match(ui, /yaAqui = new Set\(\(indice\.porUbicacion\.get\(destino\) \|\| \[\]\)\.map\(\(a\) => a\.producto_id\)\)/)
-  // Miniatura del producto en el selector; alias a ImagenProducto reutilizado.
+  // Miniatura del producto en el selector y en los chips: reutiliza ImagenProducto.
   assert.match(ui, /import ImagenProducto from '@\/components\/ImagenProducto'/)
   assert.match(ui, /miniatura=\{p\.imagen_thumbnail_url\}/)
-  // Permisos: lote sólo cuando no es «sólo crear» (admin que toca ubicaciones).
-  assert.match(ui, /const permiteLote = !soloCrear/)
+  // Conservar la selección al cambiar la búsqueda: guardarLote no toca `consulta`.
+  const guardarLote = ui.slice(ui.indexOf('const guardarLote'), ui.indexOf('if (!abierto)'))
+  assert.doesNotMatch(guardarLote, /setConsulta\(/, 'la selección no debe perderse por reescribir el filtro')
 })
 
 test('fotos del compartimiento ocultas: FotoUbicacion no renderiza y Administrar perdió el botón de cámara (datos y storage intactos)', () => {

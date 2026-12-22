@@ -1,7 +1,7 @@
 'use client'
 
 import { useDeferredValue, useMemo, useRef, useState } from 'react'
-import { CheckCircle2, Plus, ScanLine, Search, Users, X } from 'lucide-react'
+import { CheckCircle2, Plus, ScanLine, Search, X } from 'lucide-react'
 import ImagenProducto from '@/components/ImagenProducto'
 import ScannerCodigoBarras from '@/components/codigos-barras/ScannerCodigoBarras'
 import type { OperarUbicaciones } from '@/components/ubicaciones/comun'
@@ -26,10 +26,9 @@ interface Props {
 }
 
 /**
- * Registro rápido de KIKEADMIN: compartimento → buscar o escanear → producto existente → «Asignar <producto> a <código>» (siempre a mano).
- * Las ubicaciones no se crean aquí: vienen de «Importar Sweet Home 3D».
- * Sólo asocia productos que ya existen a una ubicación (RPC asignar, que no duplica): no crea productos ni toca stock, precios o costos.
- * Modo «selección múltiple»: asigna varios productos al mismo compartimento en una pasada (sólo cuando se pueden reasignar; en «sólo crear» no aplica).
+ * Registro rápido de KIKEADMIN: compartimento → buscar varios productos con casillas → «Asignar N productos a <código>».
+ * La selección es múltiple por defecto; el flujo individual se conserva sólo para el modo «asignar-lugar» (Admin de ventas: un producto a la vez).
+ * Sólo asocia productos que ya existen a una ubicación (RPC asignar, upsert por (ubicación, producto): no duplica, no crea productos, no toca stock, precios ni costos).
  */
 export default function AgregarProductosUbicacion({ productos, indice, destinos, destinoInicial, destinoFijo, productoInicial, abiertoInicial, onProducto, soloCrear, operar }: Props) {
   const [abierto, setAbierto] = useState(!!abiertoInicial)
@@ -43,17 +42,16 @@ export default function AgregarProductosUbicacion({ productos, indice, destinos,
   if (destinoPrevio !== destino) { setDestinoPrevio(destino); if (producto) setRol(rolSugerido(indice, producto.id, destino)) }
   const [escaner, setEscaner] = useState(false)
   const [guardados, setGuardados] = useState<{ clave: string; texto: string; ok: boolean }[]>([])
-  // Selección múltiple: lista de productos elegidos y bloqueo contra doble-clic durante el guardado por lote.
-  const [modoLote, setModoLote] = useState(false)
+  // Selección múltiple: productos elegidos (se conservan al cambiar el texto de búsqueda) y bloqueo contra doble-clic durante el guardado por lote.
   const [seleccionados, setSeleccionados] = useState<Set<string>>(new Set())
   const [loteOcupado, setLoteOcupado] = useState(false)
   const buscador = useRef<HTMLInputElement>(null)
   const diferida = useDeferredValue(consulta)
-  // En lote cedemos un tope más alto para revisar varios de corrido; en modo individual mantenemos el existente.
+  // Multiselección por defecto excepto en «asignar-lugar» (Admin de ventas, que sólo asigna la primera ubicación de un producto).
+  const modoLote = !soloCrear
   const resultados = useMemo(() => buscarProductos(productos, indice, diferida, modoLote ? 24 : 8), [productos, indice, diferida, modoLote])
   const codigoDe = (id: string) => indice.porId.get(id)?.codigo ?? ''
   const destinoValido = !!destino && destinos.some((d) => d.id === destino)
-  const permiteLote = !soloCrear
   // Las dos acciones de asignación viven en un único lugar para no multiplicar literales y para que el flujo individual y el lote compartan payload.
   const asignarLugar = (producto: Producto, destino: string, exito?: string) => operar(`asignar-${producto.id}-${destino}`, { accion: 'asignar-lugar', productoId: producto.id, ubicacionId: destino }, exito)
   const asignar = (producto: Producto, destino: string, rolArg: RolUbicacion, exito?: string) => operar(`asignar-${producto.id}-${destino}`, { accion: 'asignar', productoId: producto.id, ubicacionId: destino, rol: rolArg, notas: null }, exito)
@@ -64,7 +62,6 @@ export default function AgregarProductosUbicacion({ productos, indice, destinos,
   const reiniciar = () => { setProducto(null); onProducto?.(null); setConsulta(''); requestAnimationFrame(() => buscador.current?.focus()) }
   const alternarSeleccion = (p: Producto) => setSeleccionados((s) => { const n = new Set(s); if (n.has(p.id)) n.delete(p.id); else n.add(p.id); return n })
   const limpiarLote = () => setSeleccionados(new Set())
-  const salirDelLote = () => { setModoLote(false); limpiarLote() }
 
   const guardar = async () => {
     if (!producto || !destinoValido) return
@@ -94,7 +91,7 @@ export default function AgregarProductosUbicacion({ productos, indice, destinos,
     }
     setGuardados((g) => [...resumen, ...g].slice(0, 40))
     limpiarLote()
-    setConsulta('')
+    // No limpiamos la búsqueda: el usuario suele seguir filtrando más productos para una segunda tanda.
     setLoteOcupado(false)
     requestAnimationFrame(() => buscador.current?.focus())
   }
@@ -117,14 +114,8 @@ export default function AgregarProductosUbicacion({ productos, indice, destinos,
           {destinos.map((u) => <option key={u.id} value={u.id}>{textoRuta(indice, u.id)} · {u.nombre}</option>)}
         </select></label>}
 
-      {permiteLote && destinoValido && <div className="fl-ubi-agregar-modo">
-        <button type="button" className={modoLote ? 'activo' : ''} aria-pressed={modoLote} onClick={() => modoLote ? salirDelLote() : (setModoLote(true), setProducto(null), onProducto?.(null), setConsulta(''))}>
-          <Users aria-hidden /> {modoLote ? 'Salir de selección múltiple' : 'Selección múltiple'}
-        </button>
-        {modoLote && <small>Marca varios productos; «Asignar seleccionados» los guarda todos al mismo compartimento.</small>}
-      </div>}
-
       {modoLote ? <>
+        <p className="fl-ubi-nota">2. Marca los productos a guardar aquí. La selección se conserva al cambiar la búsqueda.</p>
         <div className="fl-ubi-fila-buscar">
           <label className="fl-ubi-buscador"><Search aria-hidden /><input ref={buscador} type="search" enterKeyHint="search" value={consulta} placeholder="Nombre o código del producto"
             aria-label="Buscar productos para agregar" onChange={(e) => setConsulta(e.target.value)} /></label>
@@ -145,7 +136,8 @@ export default function AgregarProductosUbicacion({ productos, indice, destinos,
           {productosLote.map((p) => <span key={p.id} role="listitem" className="fl-ubi-agregar-chip">{miniatura(p)}<small><b>{p.nombre}</b> <code>{p.codigo}</code></small>
             <button type="button" aria-label={`Quitar ${p.nombre}`} onClick={() => alternarSeleccion(p)}><X aria-hidden /></button></span>)}
         </div>}
-        <div className="fl-ubi-acciones">
+        <div className="fl-ubi-agregar-barra">
+          <strong aria-live="polite">{seleccionados.size} seleccionado(s)</strong>
           <button type="button" className="primario" disabled={!destinoValido || !seleccionados.size || loteOcupado} onClick={() => void guardarLote()}>
             <CheckCircle2 /> Asignar {seleccionados.size || 0} producto(s) a {codigoDe(destino)}
           </button>

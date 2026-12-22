@@ -3,7 +3,7 @@
 // Se carga sólo con next/dynamic desde MapaFastLook: three.js nunca entra al paquete del resto de FAST LOOK.
 import { useEffect, useRef, useState } from 'react'
 import { Eye, Footprints, Map as MapaIcono } from 'lucide-react'
-import { crearMotorMapa, type MarcadorMapa, type ModoMapa, type MotorMapa } from '@/components/mapa3d/motorMapa3D'
+import { crearMotorMapa, type ContornoMapa, type MarcadorMapa, type ModoMapa, type MotorMapa } from '@/components/mapa3d/motorMapa3D'
 import type { DistribucionMapa, MuebleSh3d } from '@/utils/mapa3d'
 import { RUTA_MAPA_3D, SIN_PUNTO_ACCESIBLE } from '@/utils/mapa3d'
 
@@ -14,7 +14,11 @@ interface Props {
   encabezados: HeadersInit
   solicitud: SolicitudMapa | null
   marcadores: MarcadorMapa[]
+  /** Contornos punteados sobre compartimentos invisibles. Arreglo vacío los apaga. */
+  contornos?: ContornoMapa[]
   onSeleccion: (mueble: MuebleSh3d | null, punto: [number, number, number] | null) => void
+  /** Clic en un contorno: devuelve las ubicaciones del contorno (una o varias si comparten mueble). */
+  onContorno?: (ubicaciones: { id: string; codigo: string }[]) => void
   onFallo: (mensaje: string) => void
   /** Mensajes para quien usa el mapa (p. ej. no hay dónde pararse para «Caminar aquí»). */
   onAviso: (mensaje: string) => void
@@ -38,17 +42,17 @@ function Joystick({ onMover }: { onMover: (adelante: number, lateral: number) =>
   </div>
 }
 
-export default function VisorMapa3D({ distribucion, encabezados, solicitud, marcadores, onSeleccion, onFallo, onAviso }: Props) {
+export default function VisorMapa3D({ distribucion, encabezados, solicitud, marcadores, contornos, onSeleccion, onContorno, onFallo, onAviso }: Props) {
   const contenedor = useRef<HTMLDivElement>(null)
   const motor = useRef<MotorMapa | null>(null)
-  const callbacks = useRef({ onSeleccion, onFallo, onAviso })
+  const callbacks = useRef({ onSeleccion, onContorno, onFallo, onAviso })
   const [progreso, setProgreso] = useState<[number, number]>([0, 1])
   const [listo, setListo] = useState(false)
   const [modo, setModo] = useState<ModoMapa>('aerea')
   const [tactil] = useState(() => typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches)
   const [ayuda, setAyuda] = useState(true)
 
-  useEffect(() => { callbacks.current = { onSeleccion, onFallo, onAviso } }, [onSeleccion, onFallo, onAviso])
+  useEffect(() => { callbacks.current = { onSeleccion, onContorno, onFallo, onAviso } }, [onSeleccion, onContorno, onFallo, onAviso])
 
   useEffect(() => {
     if (!contenedor.current) return
@@ -60,6 +64,7 @@ export default function VisorMapa3D({ distribucion, encabezados, solicitud, marc
         onProgreso: (c, t) => setProgreso([c, t]),
         onListo: () => setListo(true),
         onSeleccion: (mueble, punto) => callbacks.current.onSeleccion(mueble, punto),
+        onContorno: (ubis) => callbacks.current.onContorno?.(ubis),
         onModo: setModo,
         onError: (mensaje) => callbacks.current.onFallo(mensaje),
       })
@@ -73,6 +78,7 @@ export default function VisorMapa3D({ distribucion, encabezados, solicitud, marc
   }, [distribucion, encabezados])
 
   useEffect(() => { motor.current?.marcadores(marcadores) }, [marcadores, listo])
+  useEffect(() => { motor.current?.contornos(contornos ?? []) }, [contornos, listo])
   useEffect(() => {
     const m = motor.current
     if (!m || !solicitud || !listo) return

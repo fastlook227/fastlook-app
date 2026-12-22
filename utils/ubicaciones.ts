@@ -1,4 +1,5 @@
 import type { Producto } from '@/types'
+import type { DistribucionMapa, MuebleSh3d } from '@/utils/mapa3d'
 import type { AsignacionUbicacion, PanelUbicaciones, RolUbicacion, TipoUbicacion, Ubicacion } from '@/types/ubicaciones'
 
 export const BUCKET_FOTOS_UBICACIONES = 'ubicaciones'
@@ -228,6 +229,35 @@ export const ubicacionesDeObjeto = (indice: IndiceUbicaciones, objetoId: string)
 /** Marcadores (puntos) registrados para dibujar en el mapa. */
 export const marcadoresMapa = (indice: IndiceUbicaciones) =>
   [...indice.porId.values()].flatMap((u) => { const r = leerReferencia(u.referencia_3d); return u.activa && r?.punto ? [{ id: u.id, punto: r.punto }] : [] })
+
+/** Compartimento invisible en 3D con la caja real del mueble que lo contiene (jamás inventada). */
+export interface ContornoCompartimento { ubicacion: Ubicacion; mueble: MuebleSh3d }
+/**
+ * Compartimentos activos que NO tienen representación propia (VOLUMEN) en el modelo 3D.
+ * `conContorno`: heredan de un mueble real del modelo — se dibuja un contorno punteado alrededor de ese mueble.
+ * `sinPosicion`: sin referencia válida o apuntando a un objeto que ya no existe en el modelo — se listan para asociar manualmente.
+ * Nunca se calcula ni se persiste una posición aproximada: sólo se reutilizan coordenadas reales.
+ */
+export function compartimentosInvisibles(
+  indice: IndiceUbicaciones,
+  distribucion: DistribucionMapa,
+): { conContorno: ContornoCompartimento[]; sinPosicion: Ubicacion[] } {
+  const porObjeto = new Map(distribucion.muebles.map((m) => [m.id, m]))
+  const conContorno: ContornoCompartimento[] = []
+  const sinPosicion: Ubicacion[] = []
+  for (const u of indice.porId.values()) {
+    if (u.tipo !== 'COMPARTIMENTO' || !u.activa) continue
+    const ref = referenciaMapaDe(indice, u.id)
+    const mueble = ref?.objeto_id ? porObjeto.get(ref.objeto_id) : undefined
+    // Ya se dibuja como caja clickable en el motor: no está «invisible».
+    if (mueble?.tipo === 'VOLUMEN') continue
+    if (mueble && (mueble.tipo === 'MUEBLE' || mueble.tipo === 'GRUPO')) conContorno.push({ ubicacion: u, mueble })
+    else sinPosicion.push(u)
+  }
+  conContorno.sort((a, b) => a.ubicacion.codigo.localeCompare(b.ubicacion.codigo, 'es'))
+  sinPosicion.sort((a, b) => a.codigo.localeCompare(b.codigo, 'es'))
+  return { conContorno, sinPosicion }
+}
 
 /** Dónde se puede guardar un producto desde un mueble: sus ubicaciones activas y todo lo que contienen, en orden de ruta. */
 export function destinosDesde(indice: IndiceUbicaciones, raices: string[]): Ubicacion[] {

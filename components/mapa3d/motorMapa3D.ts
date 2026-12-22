@@ -12,6 +12,15 @@ import {
 
 export type ModoMapa = 'recorrido' | 'aerea'
 export interface MarcadorMapa { id: string; punto: [number, number, number]; destacado?: boolean }
+/**
+ * Contorno punteado sobre la caja real de un mueble, con la lista de compartimentos invisibles que lo comparten.
+ * Si dos compartimentos heredan el mismo mueble, van en el mismo contorno (`ubicaciones.length > 1`) y la UI pide elegir.
+ */
+export interface ContornoMapa {
+  caja: Pick<MuebleSh3d, 'x' | 'y' | 'elevacion' | 'angulo' | 'ancho' | 'profundo' | 'alto'>
+  ubicaciones: { id: string; codigo: string }[]
+  destacado?: boolean
+}
 /** Lo que muestra el diagnóstico de KIKEADMIN. fps y cuadroMs son null en reposo (no se dibuja si nada cambia). */
 export interface EstadisticasMapa { fps: number | null; cuadroMs: number | null; llamadas: number; triangulos: number; calidad: CalidadMapa; escala: number }
 export interface OpcionesMotor {
@@ -23,6 +32,7 @@ export interface OpcionesMotor {
   onProgreso?: (cargados: number, total: number) => void
   onListo?: (info: { inicioAjustado: boolean }) => void
   onSeleccion?: (mueble: MuebleSh3d | null, punto: [number, number, number] | null) => void
+  onContorno?: (ubicaciones: { id: string; codigo: string }[]) => void
   onModo?: (modo: ModoMapa) => void
   onError?: (mensaje: string) => void
 }
@@ -33,6 +43,8 @@ export interface MotorMapa {
   general: () => void
   caminarA: (objetoId: string) => boolean
   marcadores: (lista: MarcadorMapa[]) => void
+  /** Contornos punteados de compartimentos invisibles. Lista vacía los apaga. */
+  contornos: (lista: ContornoMapa[]) => void
   mover: (adelante: number, lateral: number) => void
   girar: (dx: number, dy: number) => void
   /** Cambia la calidad sin recrear el visor (sólo la resolución interna). */
@@ -269,6 +281,12 @@ export function crearMotorMapa(contenedor: HTMLElement, o: OpcionesMotor): Motor
   escena.add(grupoMarcadores)
   const geoMarcador = new THREE.SphereGeometry(5, 16, 12)
   const matMarcador = new THREE.MeshBasicMaterial({ color: '#101010' }), matDestacado = new THREE.MeshBasicMaterial({ color: '#d60000' })
+  // Contornos de compartimentos invisibles: wireframes punteados + caja transparente clicable. Raíz independiente para apagarlos de una pasada.
+  const grupoContornos = new THREE.Group()
+  escena.add(grupoContornos)
+  const matContorno = new THREE.LineDashedMaterial({ color: '#d60000', dashSize: 6, gapSize: 4 })
+  const matContornoDestacado = new THREE.LineDashedMaterial({ color: '#ffcf00', dashSize: 6, gapSize: 3, linewidth: 2 })
+  const matContornoPick = new THREE.MeshBasicMaterial({ visible: false })
   let animacionFoco: { desde: THREE.Vector3; hasta: THREE.Vector3; objetivoDesde: THREE.Vector3; objetivoHasta: THREE.Vector3; t: number } | null = null
 
   const teclas = new Set<string>()
@@ -411,6 +429,19 @@ export function crearMotorMapa(contenedor: HTMLElement, o: OpcionesMotor): Motor
     const r = renderer.domElement.getBoundingClientRect()
     puntero.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
     rayo.setFromCamera(puntero, camaraActiva())
+    // Los contornos se raycastean primero: si el clic cae en uno (antes que cualquier mueble), abre su panel sin seleccionar el mueble de atrás.
+    if (grupoContornos.children.length) {
+      const impactoContorno = rayo.intersectObjects(grupoContornos.children, true)
+        .find((i) => i.object.userData.contornoPick)
+      if (impactoContorno) {
+        const impactosMuebles = rayo.intersectObjects(raiz.children, true)
+        const muebleAntes = impactosMuebles[0] && impactosMuebles[0].distance < impactoContorno.distance
+        if (!muebleAntes) {
+          const ubis = impactoContorno.object.userData.ubicaciones as { id: string; codigo: string }[] | undefined
+          if (ubis?.length) { o.onContorno?.(ubis); return }
+        }
+      }
+    }
     const impactos = rayo.intersectObjects(raiz.children, true)
     const muebleDe = (objeto: THREE.Object3D | undefined) => {
       let nodo: THREE.Object3D | null = objeto ?? null
@@ -565,6 +596,27 @@ export function crearMotorMapa(contenedor: HTMLElement, o: OpcionesMotor): Motor
       }
       pedirRender()
     },
+    contornos: (lista) => {
+      // Cada contorno es dos objetos: wireframe punteado (visible) + caja transparente (clicable). Materiales compartidos; se liberan las geometrías de la pasada anterior.
+      for (const hijo of grupoContornos.children) (hijo as THREE.Mesh | THREE.LineSegments).geometry?.dispose?.()
+      grupoContornos.clear()
+      for (const c of lista) {
+        const { ancho, alto, profundo, x, y, elevacion, angulo } = c.caja
+        const caja = new THREE.BoxGeometry(ancho, alto, profundo)
+        const wire = new THREE.LineSegments(new THREE.EdgesGeometry(caja), c.destacado ? matContornoDestacado : matContorno)
+        wire.computeLineDistances()
+        wire.position.set(x, elevacion + alto / 2, y)
+        wire.rotation.y = -angulo
+        wire.userData = { ubicaciones: c.ubicaciones, contorno: true }
+        grupoContornos.add(wire)
+        const pick = new THREE.Mesh(caja, matContornoPick)
+        pick.position.copy(wire.position)
+        pick.rotation.y = wire.rotation.y
+        pick.userData = { ubicaciones: c.ubicaciones, contornoPick: true }
+        grupoContornos.add(pick)
+      }
+      pedirRender()
+    },
     mover: (adelante, lateral) => { entrada.adelante = adelante; entrada.lateral = lateral },
     girar,
     calidad: (nueva) => {
@@ -596,6 +648,7 @@ export function crearMotorMapa(contenedor: HTMLElement, o: OpcionesMotor): Motor
         for (const mat of malla.material ? (Array.isArray(malla.material) ? malla.material : [malla.material]) : []) mat.dispose()
       })
       geoMarcador.dispose(); matMarcador.dispose(); matDestacado.dispose(); geoVolumen.dispose(); matVolumen.dispose()
+      matContorno.dispose(); matContornoDestacado.dispose(); matContornoPick.dispose()
       renderer.dispose()
       renderer.forceContextLoss() // libera la GPU de inmediato (los teléfonos permiten pocos contextos WebGL)
       renderer.domElement.remove()
