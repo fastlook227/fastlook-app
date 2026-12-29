@@ -1,0 +1,248 @@
+// FAST LOOK Vision · pruebas sin red: valida el presupuesto vía RPC Supabase simulada, la jerarquía de matching
+// (código de barras exacto > código interno > ambigüedad > textual), la lista permitida de modelos y la ruta HTTP
+// con todas sus rutas de rechazo (sesión, migración ausente, presupuesto, rate-limit).
+import assert from 'node:assert/strict'
+import { readFileSync, existsSync } from 'node:fs'
+import { registerHooks, stripTypeScriptTypes } from 'node:module'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import test from 'node:test'
+
+const RAIZ = new URL('../', import.meta.url)
+const rutaRaiz = fileURLToPath(RAIZ)
+registerHooks({
+  resolve(especificador, contexto, siguiente) {
+    if (especificador === 'server-only') return { url: 'data:text/javascript,export{}', shortCircuit: true }
+    if (especificador.startsWith('@/')) {
+      const base = fileURLToPath(new URL(especificador.slice(2), RAIZ))
+      const archivo = ['.ts', '.tsx', '/index.ts'].map((ext) => base + ext).find((ruta) => existsSync(ruta))
+      if (archivo) return { url: pathToFileURL(archivo).href, shortCircuit: true }
+    }
+    try { return siguiente(especificador, contexto) } catch (error) { if (/^next\//.test(especificador)) return siguiente(`${especificador}.js`, contexto); throw error }
+  },
+  load(url, contexto, siguiente) {
+    if (url.startsWith('file:') && /\.tsx?$/.test(url) && fileURLToPath(url).startsWith(rutaRaiz) && !url.includes('node_modules'))
+      return { format: 'module', source: stripTypeScriptTypes(readFileSync(new URL(url), 'utf8'), { mode: 'transform' }), shortCircuit: true }
+    return siguiente(url, contexto)
+  },
+})
+
+process.env.OPENAI_API_KEY = 'sk-prueba'
+process.env.SUPABASE_SERVICE_ROLE_KEY = 'srv-prueba'
+process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://proyecto.supabase.co'
+process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'anon'
+
+// @ts-expect-error TS nativo exige extensión explícita.
+const presupuesto = await import('../lib/vision/presupuesto.ts') as typeof import('../lib/vision/presupuesto')
+// @ts-expect-error TS nativo exige extensión explícita.
+const identificar = await import('../lib/vision/identificar.ts') as typeof import('../lib/vision/identificar')
+// @ts-expect-error TS nativo exige extensión explícita.
+const matching = await import('../lib/vision/matching.ts') as typeof import('../lib/vision/matching')
+
+const OBSERVACION = {
+  marca: 'Italika', modelo: 'FT150', referencia: 'DFS-108', codigo_impreso: 'DFS-108',
+  descripcion: 'Filtro de aceite.', medidas: null, lado: null, conectores: null, numero_pines: null,
+  terminos_busqueda: ['filtro aceite italika'], es_etiqueta_legible: true, pistas: [],
+}
+
+test('modelo: lista permitida; cualquier otro nombre explota con ErrorModeloVision', () => {
+  assert.equal(identificar.exigirModeloVision('gpt-4o-mini'), 'gpt-4o-mini')
+  assert.equal(identificar.exigirModeloVision('  gpt-4o '), 'gpt-4o')
+  assert.throws(() => identificar.exigirModeloVision('gpt-9-invent'), (e: unknown) => (e as Error).name === 'ErrorModeloVision')
+  assert.throws(() => identificar.exigirModeloVision(''), (e: unknown) => (e as Error).name === 'ErrorModeloVision')
+  assert.throws(() => identificar.exigirModeloVision(null), (e: unknown) => (e as Error).name === 'ErrorModeloVision')
+})
+
+test('presupuesto: motivo «no_instalado» cuando la RPC no existe en la base', async () => {
+  const cliente = { rpc: async () => ({ data: null, error: { code: 'PGRST202', message: 'function not found' } }) }
+  // @ts-expect-error cliente duck-type para la prueba
+  const r = await presupuesto.registrarConsumo(cliente, 'u-1', 'gpt-4o-mini')
+  assert.equal(r.ok, false)
+  if (!r.ok) assert.equal(r.motivo, 'no_instalado')
+})
+
+test('presupuesto: motivos «tope» y «rate_limit» cuando la RPC los devuelve', async () => {
+  const clienteTope = { rpc: async () => ({ data: { ok: false, motivo: 'tope', gasto_usd: 2, tope_usd: 2, limite_hora: 20, llamadas_hora: 5 }, error: null }) }
+  // @ts-expect-error duck-type
+  const r1 = await presupuesto.registrarConsumo(clienteTope, 'u-1', 'gpt-4o-mini')
+  assert.equal(r1.ok, false); if (!r1.ok) { assert.equal(r1.motivo, 'tope'); assert.equal(r1.estado?.gasto_usd, 2) }
+
+  const clienteLimite = { rpc: async () => ({ data: { ok: false, motivo: 'rate_limit', gasto_usd: 0.1, tope_usd: 2, limite_hora: 3, llamadas_hora: 3 }, error: null }) }
+  // @ts-expect-error duck-type
+  const r2 = await presupuesto.registrarConsumo(clienteLimite, 'u-1', 'gpt-4o-mini')
+  assert.equal(r2.ok, false); if (!r2.ok) assert.equal(r2.motivo, 'rate_limit')
+})
+
+test('presupuesto: ok devuelve el estado actualizado', async () => {
+  const cliente = { rpc: async () => ({ data: { ok: true, gasto_usd: 0.012, tope_usd: 2, limite_hora: 20, llamadas_hora: 4 }, error: null }) }
+  // @ts-expect-error duck-type
+  const r = await presupuesto.registrarConsumo(cliente, 'u-1', 'gpt-4o-mini')
+  assert.equal(r.ok, true)
+  if (r.ok) { assert.equal(r.estado.gasto_usd, 0.012); assert.equal(r.estado.llamadas_hora, 4) }
+})
+
+test('identificarImagen: delega en responses.parse con texto + imagen y valida contra zod', async () => {
+  let payload: unknown = null
+  const cliente = { responses: { parse: async (p: unknown) => { payload = p; return { output_parsed: OBSERVACION } } } }
+  // @ts-expect-error duck-type
+  const r = await identificar.identificarImagen(cliente, 'aGk=', 'image/jpeg', 'gpt-4o-mini')
+  assert.equal(r.marca, 'Italika')
+  const info = payload as { model: string; input: Array<{ content: unknown[] }> }
+  assert.equal(info.model, 'gpt-4o-mini')
+  assert.equal(info.input[0].content.length, 2)
+})
+
+test('identificarImagen: una respuesta fuera de schema explota con ZodError', async () => {
+  const cliente = { responses: { parse: async () => ({ output_parsed: { descripcion: 123 } }) } }
+  // @ts-expect-error duck-type
+  await assert.rejects(() => identificar.identificarImagen(cliente, 'aGk=', 'image/jpeg', 'gpt-4o-mini'), (e: unknown) => (e as Error).name === 'ZodError')
+})
+
+// ---- matching jerárquico ----
+interface ProductoFila { id: string; nombre: string; codigo: string; codigo_barras: string | null; precio: number; costo: number; stock: number; ubicacion: string; proveedor: string; tipo: string; archivado: boolean | null }
+function hacerCliente(productosTabla: ProductoFila[]) {
+  // Cliente que imita la fluidez mínima de supabase-js que usa matching.ts y buscadorProductos.ts.
+  const builder = (filtrados: ProductoFila[] = productosTabla): {
+    select: () => typeof builder0
+  } & Record<string, unknown> => {
+    const builder0 = {
+      select: () => builder0,
+      not: (_c: string, _o: string, _v: unknown) => builder0,
+      or: (clausula: string) => {
+        // soporta: codigo.in.("A","B"),codigo_barras.in.("A","B")   /   archivado.is.null,archivado.eq.false
+        if (/^codigo\.in\.\(/.test(clausula)) {
+          const bloques = clausula.split(/\),\s*/) // divide por ")," entre los dos in
+          const extraer = (bloque: string) => { const m = bloque.match(/in\.\((.+)$/); return m ? m[1].replace(/\)$/, '').split(',').map((v) => v.replace(/^"|"$/g, '').toUpperCase()) : [] }
+          const codigos = new Set(extraer(bloques[0] || ''))
+          const barras = new Set(extraer(bloques[1] || ''))
+          filtrados = filtrados.filter((p) => codigos.has((p.codigo || '').toUpperCase()) || barras.has((p.codigo_barras || '').toUpperCase()))
+          return builder0
+        }
+        return builder0
+      },
+      eq: () => builder0,
+      maybeSingle: () => Promise.resolve({ data: null, error: null }),
+      then: (resolve: (v: { data: ProductoFila[]; error: null }) => void) => resolve({ data: filtrados.filter((p) => p.archivado !== true), error: null }),
+    }
+    return builder0 as never
+  }
+  return { from: (_tabla: string) => builder() }
+}
+
+function prod(id: string, codigo: string, barras: string | null, nombre = `prod ${id}`): ProductoFila {
+  return { id, nombre, codigo, codigo_barras: barras, precio: 100, costo: 50, stock: 1, ubicacion: '', proveedor: '', tipo: '', archivado: null }
+}
+
+test('matching: código de barras exacto gana con puntaje 1 y tipo codigo_barras_exacto', async () => {
+  const cliente = hacerCliente([prod('a', 'FL-001', '7501234567890'), prod('b', 'DFS-108', null)])
+  const r = await matching.candidatosPorObservacion({
+    // @ts-expect-error cliente duck-type
+    cliente, observacion: { ...OBSERVACION, codigo_impreso: '7501234567890', referencia: null, terminos_busqueda: [] }, pistas: {}, rol: 'Vendedor',
+  })
+  assert.equal(r.ambiguo, false)
+  assert.equal(r.candidatos[0]?.tipo, 'codigo_barras_exacto')
+  assert.equal(r.candidatos[0]?.puntaje, 1)
+  assert.equal(r.candidatos[0]?.producto.id, 'a')
+})
+
+test('matching: ambigüedad barcode-de-uno es código-interno-de-otro → ambos, ambiguedad=true', async () => {
+  const cliente = hacerCliente([prod('a', 'XYZ', 'DFS-108'), prod('b', 'DFS-108', '7501111111111')])
+  const r = await matching.candidatosPorObservacion({
+    // @ts-expect-error cliente duck-type
+    cliente, observacion: { ...OBSERVACION, codigo_impreso: 'DFS-108', referencia: null, terminos_busqueda: [] }, pistas: {}, rol: 'Vendedor',
+  })
+  assert.equal(r.ambiguo, true)
+  const ids = r.candidatos.map((c) => c.producto.id).sort()
+  assert.deepEqual(ids, ['a', 'b'])
+  for (const c of r.candidatos) assert.equal(c.tipo, 'ambiguo')
+})
+
+test('matching: código interno exacto sin barcode → puntaje 0.95 y tipo codigo_interno_exacto', async () => {
+  const cliente = hacerCliente([prod('b', 'DFS-108', null)])
+  const r = await matching.candidatosPorObservacion({
+    // @ts-expect-error cliente duck-type
+    cliente, observacion: { ...OBSERVACION, codigo_impreso: 'DFS-108', referencia: null, terminos_busqueda: [] }, pistas: {}, rol: 'Vendedor',
+  })
+  assert.equal(r.ambiguo, false)
+  assert.equal(r.candidatos[0]?.tipo, 'codigo_interno_exacto')
+  assert.equal(r.candidatos[0]?.puntaje, 0.95)
+})
+
+test('matching: código inseguro (con coma) se descarta; no se inyecta al filtro PostgREST', async () => {
+  const cliente = hacerCliente([prod('b', 'DFS-108', null)])
+  const r = await matching.candidatosPorObservacion({
+    // @ts-expect-error cliente duck-type
+    cliente, observacion: { ...OBSERVACION, codigo_impreso: 'MAL,ICIOUS)', referencia: null, terminos_busqueda: [] }, pistas: {}, rol: 'Vendedor',
+  })
+  // Sin códigos seguros el fallback textual corre con los otros campos; no debe haber errores ni candidatos "ambiguos".
+  assert.equal(r.ambiguo, false)
+  for (const c of r.candidatos) assert.notEqual(c.tipo, 'ambiguo')
+})
+
+// ---- Ruta HTTP ----
+function instalarFetchSimulado(opciones: { perfilRol?: 'Admin' | 'Vendedor'; rpc?: (nombre: string, params: unknown) => unknown } = {}) {
+  const perfil = opciones.perfilRol ? { id: '11111111-1111-4111-8111-111111111111', correo: 'x@y.com', nombre: 'X', rol: opciones.perfilRol, activo: true } : null
+  globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
+    const solicitud = new Request(entrada, init), url = new URL(solicitud.url)
+    if (!url.hostname.endsWith('.supabase.co')) throw new Error(`Red inesperada: ${url.href}`)
+    const token = (solicitud.headers.get('authorization') || '').replace(/^Bearer /, '')
+    const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuerpo), { status, headers: { 'content-type': 'application/json' } })
+    if (url.pathname === '/auth/v1/user') return perfil && token === 'token-ok' ? json({ id: perfil.id, aud: 'authenticated', email: perfil.correo }) : json({ code: 401, msg: 'invalid JWT' }, 401)
+    if (url.pathname === '/rest/v1/usuarios') return perfil ? json(perfil) : json(null)
+    if (url.pathname === '/rest/v1/rpc/registrar_vision_consumo') {
+      const params = solicitud.body ? JSON.parse(await solicitud.text()) : {}
+      const resultado = opciones.rpc ? opciones.rpc('registrar_vision_consumo', params) : null
+      if (resultado && typeof resultado === 'object' && 'status' in resultado) return json((resultado as { cuerpo: unknown }).cuerpo, (resultado as { status: number }).status)
+      return json(resultado)
+    }
+    return json(null, 404)
+  }) as typeof fetch
+}
+
+test('ruta: sin JWT → 401', async () => {
+  instalarFetchSimulado()
+  // @ts-expect-error TS nativo
+  const { POST } = await import('../app/api/vision/identificar/route.ts') as typeof import('../app/api/vision/identificar/route')
+  const r = await POST(new Request('http://x/api/vision/identificar', { method: 'POST' }))
+  assert.equal(r.status, 401)
+})
+
+test('ruta: migración no aplicada → 503 con instrucciones claras', async () => {
+  instalarFetchSimulado({
+    perfilRol: 'Vendedor',
+    rpc: () => ({ status: 404, cuerpo: { code: 'PGRST202', message: 'function public.registrar_vision_consumo does not exist' } }),
+  })
+  // @ts-expect-error TS nativo
+  const { POST } = await import('../app/api/vision/identificar/route.ts') as typeof import('../app/api/vision/identificar/route')
+  const respuesta = await POST(new Request('http://x/api/vision/identificar', { method: 'POST', headers: { authorization: 'Bearer token-ok' } }))
+  assert.equal(respuesta.status, 503)
+  const body = await respuesta.json() as { ok: boolean; mensaje: string }
+  assert.equal(body.ok, false)
+  assert.match(body.mensaje, /fastlook_vision_consumo\.sql/)
+})
+
+test('ruta: RPC devuelve motivo tope → 429 con mensaje', async () => {
+  instalarFetchSimulado({
+    perfilRol: 'Vendedor',
+    rpc: () => ({ ok: false, motivo: 'tope', gasto_usd: 2, tope_usd: 2, limite_hora: 20, llamadas_hora: 0 }),
+  })
+  // @ts-expect-error TS nativo
+  const { POST } = await import('../app/api/vision/identificar/route.ts') as typeof import('../app/api/vision/identificar/route')
+  const respuesta = await POST(new Request('http://x/api/vision/identificar', { method: 'POST', headers: { authorization: 'Bearer token-ok' } }))
+  assert.equal(respuesta.status, 429)
+})
+
+test('ruta: modelo inválido en env → 500 con mensaje de configuración', async () => {
+  const anterior = process.env.OPENAI_VISION_MODEL
+  process.env.OPENAI_VISION_MODEL = 'gpt-9-invent'
+  try {
+    instalarFetchSimulado({ perfilRol: 'Vendedor' })
+    // @ts-expect-error TS nativo
+    const { POST } = await import('../app/api/vision/identificar/route.ts') as typeof import('../app/api/vision/identificar/route')
+    const respuesta = await POST(new Request('http://x/api/vision/identificar', { method: 'POST', headers: { authorization: 'Bearer token-ok' } }))
+    assert.equal(respuesta.status, 500)
+    const body = await respuesta.json() as { mensaje: string }
+    assert.match(body.mensaje, /Modelo de visión no permitido/)
+  } finally {
+    if (anterior) process.env.OPENAI_VISION_MODEL = anterior; else delete process.env.OPENAI_VISION_MODEL
+  }
+})

@@ -2,6 +2,8 @@
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Box, CheckCircle2, ClipboardList, Flag, ListTodo, Map as MapaIcono, MapPin, MapPinPlus, PackageSearch, Printer, QrCode, RefreshCw, ScanLine, Search, Settings2, ShoppingCart, Truck } from 'lucide-react'
+import BotonEscanerFoto from '@/components/escaner/BotonEscanerFoto'
+import BotonVisionIA from '@/components/escaner/BotonVisionIA'
 import ImagenProducto from '@/components/ImagenProducto'
 import ScannerCodigoBarras from '@/components/codigos-barras/ScannerCodigoBarras'
 import MapaFastLook from '@/components/mapa3d/MapaFastLook'
@@ -51,6 +53,8 @@ export default function LocalizacionFastLook({ productos, onAgregar, onIrAVenta,
   const [consulta, setConsulta] = useState('')
   const [enfocar, setEnfocar] = useState<{ ubicacionId: string; n: number } | null>(null)
   const [escanerQr, setEscanerQr] = useState(false)
+  // Al escanear un código en «Buscar producto» rellena el buscador: buscarProductos ya trata un código exacto como 100 puntos.
+  const [escanerBuscar, setEscanerBuscar] = useState(false)
   // Producto pedido desde ventas: en el mapa se listan sus ubicaciones (principal y secundarias) para cambiar entre ellas.
   const [productoFoco, setProductoFoco] = useState<string | null>(null)
   const [productoAsignar, setProductoAsignar] = useState<Producto | null>(null)
@@ -188,6 +192,11 @@ export default function LocalizacionFastLook({ productos, onAgregar, onIrAVenta,
 
   const vistaBuscar = () => <section className="fl-ubi-seccion">
     <label className="fl-ubi-buscador"><Search aria-hidden /><input autoFocus type="search" inputMode="search" enterKeyHint="search" value={consulta} onChange={(e) => setConsulta(e.target.value)} placeholder="Nombre, código, medida, como le dice el cliente o código de ubicación (V1-A2)" aria-label="Buscar producto o ubicación" /></label>
+    <div className="fl-ubi-chips" role="group" aria-label="Identificar producto">
+      <button type="button" onClick={() => setEscanerBuscar(true)} aria-label="Escanear código de barras"><ScanLine /> Escanear código</button>
+      <BotonEscanerFoto productos={productos} incluirProveedores onElegir={setConsulta} etiqueta="Foto o etiqueta" />
+      <BotonVisionIA onElegir={setConsulta} etiqueta="Identificar con IA" />
+    </div>
     <p className="fl-ubi-nota">Sólo productos físicos del inventario de FAST LOOK. El catálogo de proveedores no se incluye: búscalo en su sección.</p>
     {ubicacionesEncontradas.length > 0 && <div className="fl-ubi-chips">{ubicacionesEncontradas.map((u) => <button key={u.id} type="button" onClick={() => verEnMapa(u.id)}><MapPin /> {u.codigo} · {u.nombre}</button>)}</div>}
     {consultaDiferida.trim() && !resultados.length && <p className="fl-ubi-vacio">Sin coincidencias en el inventario para «{consultaDiferida.trim()}».</p>}
@@ -252,5 +261,6 @@ export default function LocalizacionFastLook({ productos, onAgregar, onIrAVenta,
     </section>}
     {panel && indice && seccion === 'administrar' && esAdmin && <AdministrarUbicaciones panel={panel} indice={indice} productos={productos} productosPorId={productosPorId} operar={operar} procesando={procesando} onRecargar={cargar} onVer={verEnMapa} onError={setError} />}
     <ScannerCodigoBarras abierto={escanerQr} onDetect={(codigo) => { setEscanerQr(false); abrirDesdeQr(codigo) }} onCerrar={() => setEscanerQr(false)} />
+    <ScannerCodigoBarras abierto={escanerBuscar} onDetect={(codigo) => { setEscanerBuscar(false); setSeccion('buscar'); setConsulta(codigo) }} onCerrar={() => setEscanerBuscar(false)} />
   </div>
 }
