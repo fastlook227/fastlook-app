@@ -191,7 +191,10 @@ function instalarFetchSimulado(opciones: { perfilRol?: 'Admin' | 'Vendedor'; rpc
     if (url.pathname === '/rest/v1/rpc/registrar_vision_consumo') {
       const params = solicitud.body ? JSON.parse(await solicitud.text()) : {}
       const resultado = opciones.rpc ? opciones.rpc('registrar_vision_consumo', params) : null
-      if (resultado && typeof resultado === 'object' && 'status' in resultado) return json((resultado as { cuerpo: unknown }).cuerpo, (resultado as { status: number }).status)
+      if (resultado && typeof resultado === 'object' && 'status' in resultado) {
+        const envoltorio = resultado as unknown as { cuerpo: unknown; status: number }
+        return json(envoltorio.cuerpo, envoltorio.status)
+      }
       return json(resultado)
     }
     return json(null, 404)
