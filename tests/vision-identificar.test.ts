@@ -690,6 +690,76 @@ test('asistente-admin: una intención inventada ("borrar_todo") es rechazada al 
   }), (e: unknown) => (e as Error).name === 'ZodError')
 })
 
+// ---- V5.1 fix: directorio de empleados ----
+
+test('directorio: buscarPorNombre encuentra Kaminari a partir de kaminari (sin mayúsculas ni acentos)', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/directorioEmpleados.ts') as typeof import('../lib/vision/directorioEmpleados')
+  const empleados: import('../lib/vision/directorioEmpleados').EmpleadoDirectorio[] = [
+    { id: 'u1', nombre: 'Kaminari', rol: 'Vendedor', activo: true, esta_en_checkin: true },
+    { id: 'u2', nombre: 'Miguel Ángel', rol: 'Vendedor', activo: true, esta_en_checkin: true },
+    { id: 'u3', nombre: 'Enrique Admin', rol: 'Admin', activo: true, esta_en_checkin: true },
+  ]
+  // Caso reportado por el usuario.
+  const r1 = mod.buscarPorNombre(empleados, 'kaminari')
+  assert.equal(r1.length, 1)
+  assert.equal(r1[0].id, 'u1')
+  assert.equal(r1[0].nombre, 'Kaminari')
+  // Case-insensitive.
+  assert.equal(mod.buscarPorNombre(empleados, 'KAMINARI')[0]?.id, 'u1')
+  // Acento ignorado: "Miguel Angel" encuentra a "Miguel Ángel".
+  assert.equal(mod.buscarPorNombre(empleados, 'Miguel Angel')[0]?.id, 'u2')
+  // Pista vacía → sin resultados.
+  assert.deepEqual(mod.buscarPorNombre(empleados, '   '), [])
+})
+
+test('directorio: exactos primero, luego prefijo, luego contiene', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/directorioEmpleados.ts') as typeof import('../lib/vision/directorioEmpleados')
+  const empleados: import('../lib/vision/directorioEmpleados').EmpleadoDirectorio[] = [
+    { id: 'c', nombre: 'Juan Pablo Kaminari', rol: 'Vendedor', activo: true, esta_en_checkin: true },
+    { id: 'b', nombre: 'Kaminari Jr.', rol: 'Vendedor', activo: true, esta_en_checkin: true },
+    { id: 'a', nombre: 'Kaminari', rol: 'Vendedor', activo: true, esta_en_checkin: true },
+  ]
+  const r = mod.buscarPorNombre(empleados, 'kaminari')
+  assert.deepEqual(r.map((x) => x.id), ['a', 'b', 'c'], 'exacto > prefijo > contiene')
+})
+
+test('directorio: listarEmpleados usa la RPC obtener_panel_checkin (misma fuente que Check In)', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/directorioEmpleados.ts') as typeof import('../lib/vision/directorioEmpleados')
+  let rpcPedida: string | null = null
+  const cliente = { rpc: async (nombre: string) => {
+    rpcPedida = nombre
+    return { data: [
+      { id: 'u1', nombre: 'Kaminari', rol: 'Vendedor', activo: true },
+      { id: 'u2', nombre: 'Miguel', rol: 'Vendedor', activo: true },
+    ], error: null }
+  } }
+  // @ts-expect-error duck-type
+  const r = await mod.listarEmpleados(cliente)
+  assert.equal(rpcPedida, 'obtener_panel_checkin', 'reutiliza el RPC existente, no hace select directo a usuarios')
+  assert.equal(r.ok, true)
+  if (r.ok) assert.equal(r.empleados.length, 2)
+})
+
+test('directorio: PGRST202 (RPC no instalada) devuelve motivo claro para el aviso administrativo', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/directorioEmpleados.ts') as typeof import('../lib/vision/directorioEmpleados')
+  const cliente = { rpc: async () => ({ data: null, error: { code: 'PGRST202', message: 'rpc no existe' } }) }
+  // @ts-expect-error duck-type
+  const r = await mod.listarEmpleados(cliente)
+  assert.equal(r.ok, false)
+  if (!r.ok) assert.equal(r.motivo, 'rpc_faltante')
+})
+
+test('asistente-admin route: resolución de empleado usa el directorio (RPC SECURITY DEFINER) en vez de .from(usuarios).ilike', () => {
+  const src = readFileSync(new URL('../app/api/vision/asistente-admin/route.ts', import.meta.url), 'utf8')
+  assert.match(src, /listarEmpleados/, 'importa listarEmpleados')
+  assert.match(src, /buscarPorNombre/, 'importa buscarPorNombre')
+  assert.doesNotMatch(src, /from\('usuarios'\)\s*\.select[^;]*\.ilike/, 'ya NO consulta usuarios con ilike (bloqueado por RLS de propia fila)')
+})
+
 test('asistente-admin route: respuestas de error incluyen un código seguro (etapa:TipoError) para diagnóstico', () => {
   const src = readFileSync(new URL('../app/api/vision/asistente-admin/route.ts', import.meta.url), 'utf8')
   assert.match(src, /registrarFallo\(etapa,/, 'incluye etapa al registrar')

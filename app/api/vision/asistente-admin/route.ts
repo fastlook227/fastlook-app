@@ -7,6 +7,7 @@ import { obtenerSupabaseAdmin } from '@/lib/supabaseAdmin'
 import { registrarConsumo } from '@/lib/vision/presupuesto'
 import { ErrorModeloVision, exigirModeloVision } from '@/lib/vision/identificar'
 import { proponerAccion } from '@/lib/vision/asistenteAdmin'
+import { buscarPorNombre, listarEmpleados, type EmpleadoDirectorio } from '@/lib/vision/directorioEmpleados'
 
 // Logging seguro: nombre + mensaje acotado + status/code cuando venga de OpenAI. Nunca stack, nunca body.
 // `etapa` ayuda a distinguir qué paso falló sin filtrar entrada del usuario.
@@ -74,14 +75,21 @@ export async function POST(request: Request) {
     const propuesta = await proponerAccion(obtenerOpenAI(), mensaje, historial, modelo, { signal: abort.signal })
 
     // Resolver nombres textuales contra la base. Nunca inventamos UUIDs: devolvemos candidatos y la UI elige.
+    // EMPLEADOS: RPC obtener_panel_checkin (SECURITY DEFINER) — misma fuente que Check In. Esto evita la trampa
+    // anterior donde `from('usuarios').ilike(...)` devolvía [] porque la RLS de public.usuarios sólo deja leer
+    // la fila propia; Kaminari existía pero el Admin no podía verla desde el navegador.
     etapa = 'resolucion'
     const clienteUsuario = clienteSupabaseUsuario(request)
-    const resolucion: { empleado?: Array<{ id: string; nombre: string; rol: string; activo: boolean }>; producto?: Array<{ id: string; nombre: string; codigo: string }> } = {}
+    const resolucion: { empleado?: EmpleadoDirectorio[]; producto?: Array<{ id: string; nombre: string; codigo: string }>; aviso_empleado?: string } = {}
+
+    const resolverEmpleado = async (pista: string) => {
+      const directorio = await listarEmpleados(clienteUsuario)
+      if (!directorio.ok) { resolucion.aviso_empleado = directorio.mensaje; return [] }
+      return buscarPorNombre(directorio.empleados, pista, 5)
+    }
 
     if (propuesta.intencion === 'crear_tarea') {
-      const { data: empleados } = await clienteUsuario.from('usuarios')
-        .select('id, nombre, rol, activo').ilike('nombre', `%${propuesta.argumentos.responsable_nombre}%`).limit(5)
-      resolucion.empleado = (empleados as Array<{ id: string; nombre: string; rol: string; activo: boolean }> | null) || []
+      resolucion.empleado = await resolverEmpleado(propuesta.argumentos.responsable_nombre)
       if (propuesta.argumentos.producto_pista) {
         const { data: productos } = await clienteUsuario.from('productos')
           .select('id, nombre, codigo').ilike('nombre', `%${propuesta.argumentos.producto_pista}%`).limit(5)
@@ -92,9 +100,7 @@ export async function POST(request: Request) {
         .select('id, nombre, codigo').ilike('nombre', `%${propuesta.argumentos.producto_pista}%`).limit(5)
       resolucion.producto = (productos as Array<{ id: string; nombre: string; codigo: string }> | null) || []
     } else if (propuesta.intencion === 'consulta_tareas' && propuesta.argumentos.responsable_nombre) {
-      const { data: empleados } = await clienteUsuario.from('usuarios')
-        .select('id, nombre, rol, activo').ilike('nombre', `%${propuesta.argumentos.responsable_nombre}%`).limit(5)
-      resolucion.empleado = (empleados as Array<{ id: string; nombre: string; rol: string; activo: boolean }> | null) || []
+      resolucion.empleado = await resolverEmpleado(propuesta.argumentos.responsable_nombre)
     }
 
     return responder({ ok: true, propuesta, resolucion, presupuesto: registro.estado })

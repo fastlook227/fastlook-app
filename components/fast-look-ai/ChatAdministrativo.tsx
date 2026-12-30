@@ -10,7 +10,7 @@ interface Mensaje { rol: Rol; texto: string }
 interface CandidatoEmpleado { id: string; nombre: string; rol: string; activo: boolean }
 interface CandidatoProducto { id: string; nombre: string; codigo: string }
 
-interface Resolucion { empleado?: CandidatoEmpleado[]; producto?: CandidatoProducto[] }
+interface Resolucion { empleado?: CandidatoEmpleado[]; producto?: CandidatoProducto[]; aviso_empleado?: string }
 
 type Propuesta =
   | { intencion: 'crear_tarea'; resumen: string; argumentos: { responsable_nombre: string; descripcion: string; producto_pista: string | null; ubicacion: string | null; prioridad: 'baja' | 'normal' | 'alta' | null; fecha_limite: string | null }; pide_confirmacion: true }
@@ -115,6 +115,7 @@ export default function ChatAdministrativo() {
           <p>Descripción: <strong>{propuesta.propuesta.argumentos.descripcion}</strong></p>
           {propuesta.propuesta.argumentos.ubicacion && <p>Ubicación: {propuesta.propuesta.argumentos.ubicacion}</p>}
           {propuesta.propuesta.argumentos.fecha_limite && <p>Fecha límite: {propuesta.propuesta.argumentos.fecha_limite}</p>}
+          {propuesta.resolucion.aviso_empleado && <p className="fl-ai-aviso-inline"><AlertTriangle size={14} />{propuesta.resolucion.aviso_empleado}</p>}
           <SelectorEmpleado candidatos={propuesta.resolucion.empleado || []} elegido={empleadoElegido} onElegir={setEmpleadoElegido} pista={propuesta.propuesta.argumentos.responsable_nombre} />
           {propuesta.propuesta.argumentos.producto_pista && <SelectorProducto candidatos={propuesta.resolucion.producto || []} elegido={productoElegido} onElegir={setProductoElegido} pista={propuesta.propuesta.argumentos.producto_pista} />}
         </>}
