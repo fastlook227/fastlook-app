@@ -105,6 +105,7 @@ import CatalogoProveedores from '@/components/catalogo-proveedores/CatalogoProve
 import ResultadosProveedoresVenta from '@/components/catalogo-proveedores/ResultadosProveedoresVenta'
 import BotonEscanerFoto from '@/components/escaner/BotonEscanerFoto'
 import BotonVisionIA from '@/components/escaner/BotonVisionIA'
+import CentroIA from '@/components/fast-look-ai/CentroIA'
 import BandejaCarritosCaja from '@/components/caja/BandejaCarritosCaja'
 import PropuestasPrecio from '@/components/PropuestasPrecio'
 import { enviarCarritoCaja, firmaCarritoCaja, reconstruirCarritoCaja, serializarCarritoCaja, tomarCarritoCaja, type CarritoCajaPendiente, type InfoCatalogoActual } from '@/utils/carritosCaja'
@@ -2323,6 +2324,7 @@ const abrirWhatsAppCliente = (cliente: Cliente) => {
         )}
 
         {tab === 'dashboard' && <Dashboard />}
+        {tab === 'fast-look-ai' && <CentroIA rol={usuarioRol} />}
         {tab === 'check-in' && <CheckIn />}
         {tab === 'cajas-tianguis' && <PreparacionCajasTianguis />}
         {tab === 'ubicaciones' && <LocalizacionFastLook productos={productos} onAgregar={(producto) => agregarAlCarrito(producto, false)} onIrAVenta={() => setTab('venta')} ubicacionInicial={ubicacionQr} solicitudProducto={ubicarProducto} abrirTareas={abrirTareasUbicaciones} onTareasAbiertas={() => setAbrirTareasUbicaciones(false)} />}

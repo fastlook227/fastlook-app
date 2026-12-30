@@ -33,6 +33,7 @@ export type Tab =
   | 'catalogo-proveedores'
   | 'ubicaciones'
   | 'captura'
+  | 'fast-look-ai'
 
 export interface Producto {
   id: string

@@ -622,6 +622,72 @@ test('V5 animaciones: el panel visión tiene keyframes con fallback para prefers
   assert.match(css, /prefers-reduced-motion:\s*reduce[\s\S]*animation:\s*none/, 'respeta prefers-reduced-motion')
 })
 
+// ---- V5.1: asistente administrativo ----
+
+test('asistente-admin: Vendedor → 403 (solo Admin)', async () => {
+  instalarFetchSimulado({ perfilRol: 'Vendedor' })
+  // @ts-expect-error TS nativo
+  const { POST } = await import('../app/api/vision/asistente-admin/route.ts') as typeof import('../app/api/vision/asistente-admin/route')
+  const r = await POST(new Request('http://x/api/vision/asistente-admin', { method: 'POST', headers: { authorization: 'Bearer token-ok' }, body: JSON.stringify({ mensaje: 'hola' }) }))
+  assert.equal(r.status, 403)
+})
+
+test('asistente-admin: migración no aplicada (RPC falta) → 503 con instrucciones', async () => {
+  instalarFetchSimulado({
+    perfilRol: 'Admin',
+    rpc: () => ({ status: 404, cuerpo: { code: 'PGRST202', message: 'rpc faltante' } }),
+  })
+  // @ts-expect-error TS nativo
+  const { POST } = await import('../app/api/vision/asistente-admin/route.ts') as typeof import('../app/api/vision/asistente-admin/route')
+  const r = await POST(new Request('http://x/api/vision/asistente-admin', { method: 'POST', headers: { authorization: 'Bearer token-ok' }, body: JSON.stringify({ mensaje: 'hola' }) }))
+  assert.equal(r.status, 503)
+})
+
+test('asistente-admin: schema valida discriminated union; crear_tarea con args válidos pasa', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/asistenteAdmin.ts') as typeof import('../lib/vision/asistenteAdmin')
+  const ok = mod.PropuestaSchema.parse({
+    intencion: 'crear_tarea', resumen: 'Tarea para Kaminari',
+    argumentos: { responsable_nombre: 'Kaminari', descripcion: 'Acomoda filtros en A1', producto_pista: 'filtros de aceite', ubicacion: 'A1', prioridad: 'alta', fecha_limite: null },
+    pide_confirmacion: true,
+  })
+  assert.equal(ok.intencion, 'crear_tarea')
+})
+
+test('asistente-admin: una intención inventada es rechazada por zod (contrato cerrado)', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/asistenteAdmin.ts') as typeof import('../lib/vision/asistenteAdmin')
+  assert.throws(() => mod.PropuestaSchema.parse({ intencion: 'borrar_todo', resumen: 'x', argumentos: {}, pide_confirmacion: true }), (e: unknown) => (e as Error).name === 'ZodError')
+})
+
+test('asistente-admin: fecha_limite debe ser YYYY-MM-DD o null; otros formatos fallan', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/asistenteAdmin.ts') as typeof import('../lib/vision/asistenteAdmin')
+  assert.throws(() => mod.CrearTareaArgs.parse({ responsable_nombre: 'X', descripcion: 'Y', producto_pista: null, ubicacion: null, prioridad: null, fecha_limite: 'mañana' }))
+  const ok = mod.CrearTareaArgs.parse({ responsable_nombre: 'X', descripcion: 'Y', producto_pista: null, ubicacion: null, prioridad: null, fecha_limite: '2026-12-31' })
+  assert.equal(ok.fecha_limite, '2026-12-31')
+})
+
+test('V5.1 UI: la tab fast-look-ai aparece en la navegación para Admin y Vendedor', () => {
+  const nav = readFileSync(new URL('../lib/navegacion/configuracion.ts', import.meta.url), 'utf8')
+  assert.match(nav, /tab:\s*'fast-look-ai'[\s\S]*roles:\s*\['Admin',\s*'Vendedor'\]/, 'nav expone fast-look-ai para ambos roles')
+  const page = readFileSync(new URL('../app/page.tsx', import.meta.url), 'utf8')
+  assert.match(page, /tab === 'fast-look-ai'/, 'page.tsx renderiza CentroIA en la tab')
+  assert.match(page, /import CentroIA from '@\/components\/fast-look-ai\/CentroIA'/, 'CentroIA importado')
+})
+
+test('V5.1 UI: el chat administrativo envía historial recortado para evitar prompt bloat', () => {
+  const src = readFileSync(new URL('../components/fast-look-ai/ChatAdministrativo.tsx', import.meta.url), 'utf8')
+  assert.match(src, /historial:\s*mensajes\.slice\(-6\)/, 'solo los últimos 6 mensajes van al servidor')
+})
+
+test('V5.1 UI: el chat nunca ejecuta acciones automáticamente — hay confirmación explícita', () => {
+  const src = readFileSync(new URL('../components/fast-look-ai/ChatAdministrativo.tsx', import.meta.url), 'utf8')
+  // La confirmación requiere que el usuario pulse el botón "Confirmar y ejecutar".
+  assert.match(src, /Confirmar y ejecutar/, 'botón de confirmación explícita')
+  assert.match(src, /pide_confirmacion[\s\S]*fl-ai-form-actions/, 'botón se renderiza sólo si pide_confirmacion=true')
+})
+
 test('comparacion visual: si ningún candidato trae imagen, devuelve la lista intacta sin llamar al modelo', async () => {
   // @ts-expect-error TS nativo
   const comparacionVisual = await import('../lib/vision/comparacionVisual.ts') as typeof import('../lib/vision/comparacionVisual')

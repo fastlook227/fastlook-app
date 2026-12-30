@@ -1,4 +1,4 @@
-import { BookOpen, Boxes, ClipboardList, History, MapPin, Package, Radio, ScanFace, ScanLine, Settings, Shield, ShoppingCart, SlidersHorizontal, Truck, Undo2, UserCog, Users, WalletCards, type LucideIcon } from 'lucide-react'
+import { BookOpen, Boxes, ClipboardList, History, MapPin, Package, Radio, ScanFace, ScanLine, Settings, Shield, ShoppingCart, SlidersHorizontal, Sparkles, Truck, Undo2, UserCog, Users, WalletCards, type LucideIcon } from 'lucide-react'
 import type { RolUsuario, Tab } from '@/types'
 import type { NavigationItem } from '@/components/Sidebar'
 
@@ -12,6 +12,7 @@ export const NAVEGACION_FAST_LOOK: EntradaNavegacion[] = [
   { tab: 'venta', label: 'Generar venta', icon: ShoppingCart, roles: ['Admin', 'Vendedor'] },
   { tab: 'captura', label: 'Captura rápida', icon: ScanLine, roles: ['Admin', 'Vendedor'] },
   { tab: 'ubicaciones', label: '¿Dónde está?', icon: MapPin, roles: ['Admin', 'Vendedor'] },
+  { tab: 'fast-look-ai', label: 'FAST LOOK AI', icon: Sparkles, roles: ['Admin', 'Vendedor'] },
   { tab: 'catalogo-proveedores', label: 'Catálogo de proveedores', icon: BookOpen, roles: ['Admin', 'Vendedor'] },
   { tab: 'productos-personalizados', label: 'Productos personalizados', icon: SlidersHorizontal, roles: ['Admin'] },
   { tab: 'cascos', label: 'Cascos', icon: Shield, roles: ['Admin', 'Vendedor'] },
