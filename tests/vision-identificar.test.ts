@@ -654,6 +654,51 @@ test('asistente-admin: schema valida discriminated union; crear_tarea con args v
   assert.equal(ok.intencion, 'crear_tarea')
 })
 
+// Regresión del 500 real observado en Preview: el schema expuesto a OpenAI Structured Outputs es
+// un objeto PLANO (sin discriminated union), y el servidor normaliza a la forma discriminada.
+test('asistente-admin: PropuestaBrutaSchema es un objeto plano (no anyOf) para que Structured Outputs lo acepte', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/asistenteAdmin.ts') as typeof import('../lib/vision/asistenteAdmin')
+  // Zod expone el tipo; aquí comprobamos que el schema plano acepta "hola" normalizado a no_entendido,
+  // con todos los subobjetos presentes (nullable), que es lo que exige Structured Outputs en modo strict.
+  const bruta = mod.PropuestaBrutaSchema.parse({
+    intencion: 'no_entendido', resumen: 'No entendí la orden.', pide_confirmacion: false,
+    crear_tarea: null, guardar_conocimiento: null, consulta_tareas: null, consulta_libre: null,
+    no_entendido: { razon: 'orden ambigua' },
+  })
+  const normalizada = mod.normalizarPropuesta(bruta)
+  assert.equal(normalizada.intencion, 'no_entendido')
+  assert.equal(normalizada.pide_confirmacion, false)
+})
+
+test('asistente-admin: una intención crear_tarea sin su subobjeto es rechazada por el normalizador', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/asistenteAdmin.ts') as typeof import('../lib/vision/asistenteAdmin')
+  const bruta = mod.PropuestaBrutaSchema.parse({
+    intencion: 'crear_tarea', resumen: 'r', pide_confirmacion: true,
+    crear_tarea: null, guardar_conocimiento: null, consulta_tareas: null, consulta_libre: null, no_entendido: null,
+  })
+  assert.throws(() => mod.normalizarPropuesta(bruta), /PROPUESTA_INCOMPLETA/)
+})
+
+test('asistente-admin: una intención inventada ("borrar_todo") es rechazada al parsear (contrato cerrado)', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/asistenteAdmin.ts') as typeof import('../lib/vision/asistenteAdmin')
+  assert.throws(() => mod.PropuestaBrutaSchema.parse({
+    intencion: 'borrar_todo', resumen: 'r', pide_confirmacion: true,
+    crear_tarea: null, guardar_conocimiento: null, consulta_tareas: null, consulta_libre: null, no_entendido: null,
+  }), (e: unknown) => (e as Error).name === 'ZodError')
+})
+
+test('asistente-admin route: respuestas de error incluyen un código seguro (etapa:TipoError) para diagnóstico', () => {
+  const src = readFileSync(new URL('../app/api/vision/asistente-admin/route.ts', import.meta.url), 'utf8')
+  assert.match(src, /registrarFallo\(etapa,/, 'incluye etapa al registrar')
+  assert.match(src, /codigo:\s*`\$\{etapa\}:\$\{base\.name\}`/, 'formato etapa:Nombre en el código devuelto')
+  assert.match(src, /instanceof OpenAI\.APIError/, 'captura OpenAI APIError específicamente')
+  assert.doesNotMatch(src, /process\.env\.OPENAI_API_KEY/, 'no filtra claves en logs')
+  assert.doesNotMatch(src, /error\.stack/, 'nunca registra stack completa')
+})
+
 test('asistente-admin: una intención inventada es rechazada por zod (contrato cerrado)', async () => {
   // @ts-expect-error TS nativo
   const mod = await import('../lib/vision/asistenteAdmin.ts') as typeof import('../lib/vision/asistenteAdmin')

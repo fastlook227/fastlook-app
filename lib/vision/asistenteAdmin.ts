@@ -32,6 +32,27 @@ export const ConsultaTareasArgs = z.object({
   estado: z.enum(['pendiente', 'en_curso', 'completada', 'cancelada']).nullable(),
 })
 
+// Schema PLANO para OpenAI Structured Outputs. Los discriminated unions se traducen a anyOf y
+// Structured Outputs los acepta a veces con restricciones (campo faltante, strict). Un object plano
+// con un campo intencion y un subobjeto por tipo es equivalente, más portable, y evita el fallo real
+// observado en Preview (500 por el schema rechazado al crear json_schema strict).
+const ConsultaLibreArgs = z.object({ respuesta_borrador: z.string().max(1500) })
+const NoEntendidoArgs = z.object({ razon: z.string().max(200) })
+
+export const PropuestaBrutaSchema = z.object({
+  intencion: z.enum(['crear_tarea', 'guardar_conocimiento', 'consulta_tareas', 'consulta_libre', 'no_entendido']),
+  resumen: z.string().max(500),
+  pide_confirmacion: z.boolean(),
+  // Cada subobjeto siempre está presente (nullable) para cumplir con el "strict" de Structured Outputs.
+  // El modelo rellena solo el que corresponde a la intencion elegida.
+  crear_tarea: CrearTareaArgs.nullable(),
+  guardar_conocimiento: GuardarConocimientoArgs.nullable(),
+  consulta_tareas: ConsultaTareasArgs.nullable(),
+  consulta_libre: ConsultaLibreArgs.nullable(),
+  no_entendido: NoEntendidoArgs.nullable(),
+})
+
+// La UI espera una propuesta discriminada; normalizamos en el servidor para no cambiar su contrato.
 export const PropuestaSchema = z.discriminatedUnion('intencion', [
   z.object({ intencion: z.literal('crear_tarea'), resumen: z.string().max(300), argumentos: CrearTareaArgs, pide_confirmacion: z.literal(true) }),
   z.object({ intencion: z.literal('guardar_conocimiento'), resumen: z.string().max(300), argumentos: GuardarConocimientoArgs, pide_confirmacion: z.literal(true) }),
@@ -40,6 +61,30 @@ export const PropuestaSchema = z.discriminatedUnion('intencion', [
   z.object({ intencion: z.literal('no_entendido'), resumen: z.string().max(300), argumentos: z.object({ razon: z.string().max(200) }), pide_confirmacion: z.literal(false) }),
 ])
 export type Propuesta = z.infer<typeof PropuestaSchema>
+
+export function normalizarPropuesta(bruta: z.infer<typeof PropuestaBrutaSchema>): Propuesta {
+  const resumen = (bruta.resumen || '').slice(0, 500)
+  if (bruta.intencion === 'crear_tarea') {
+    const args = bruta.crear_tarea
+    if (!args) throw new Error('PROPUESTA_INCOMPLETA: crear_tarea sin argumentos')
+    return { intencion: 'crear_tarea', resumen: resumen.slice(0, 300), argumentos: args, pide_confirmacion: true }
+  }
+  if (bruta.intencion === 'guardar_conocimiento') {
+    const args = bruta.guardar_conocimiento
+    if (!args) throw new Error('PROPUESTA_INCOMPLETA: guardar_conocimiento sin argumentos')
+    return { intencion: 'guardar_conocimiento', resumen: resumen.slice(0, 300), argumentos: args, pide_confirmacion: true }
+  }
+  if (bruta.intencion === 'consulta_tareas') {
+    const args = bruta.consulta_tareas ?? { responsable_nombre: null, estado: null }
+    return { intencion: 'consulta_tareas', resumen: resumen.slice(0, 300), argumentos: args, pide_confirmacion: false }
+  }
+  if (bruta.intencion === 'consulta_libre') {
+    const args = bruta.consulta_libre ?? { respuesta_borrador: resumen }
+    return { intencion: 'consulta_libre', resumen, argumentos: args, pide_confirmacion: false }
+  }
+  const args = bruta.no_entendido ?? { razon: 'Orden no reconocida' }
+  return { intencion: 'no_entendido', resumen: resumen.slice(0, 300), argumentos: args, pide_confirmacion: false }
+}
 
 const PROMPT = `Eres el asistente administrativo de FAST LOOK (tienda de motopartes en español).
 Tu único trabajo es convertir la orden del dueño en UNA propuesta estructurada, en el esquema dado.
@@ -81,8 +126,9 @@ export async function proponerAccion(
         { type: 'input_text', text: historialResumido ? `Historial reciente:\n${historialResumido}\n\nNueva orden: ${mensaje}` : `Orden: ${mensaje}` },
       ],
     }],
-    text: { format: zodTextFormat(PropuestaSchema, 'propuesta') },
-    max_output_tokens: 600,
+    text: { format: zodTextFormat(PropuestaBrutaSchema, 'propuesta') },
+    max_output_tokens: 900,
   }, opciones.signal ? { signal: opciones.signal } : undefined)
-  return PropuestaSchema.parse(resp.output_parsed)
+  const bruta = PropuestaBrutaSchema.parse(resp.output_parsed)
+  return normalizarPropuesta(bruta)
 }

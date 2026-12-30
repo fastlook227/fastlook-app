@@ -1,11 +1,29 @@
 import { NextResponse } from 'next/server'
+import OpenAI from 'openai'
 import { z } from 'zod'
 import { ErrorAutenticacion, clienteSupabaseUsuario, obtenerPerfilAutenticado } from '@/lib/auth/servidor'
 import { obtenerOpenAI } from '@/lib/openai'
 import { obtenerSupabaseAdmin } from '@/lib/supabaseAdmin'
 import { registrarConsumo } from '@/lib/vision/presupuesto'
-import { exigirModeloVision } from '@/lib/vision/identificar'
+import { ErrorModeloVision, exigirModeloVision } from '@/lib/vision/identificar'
 import { proponerAccion } from '@/lib/vision/asistenteAdmin'
+
+// Logging seguro: nombre + mensaje acotado + status/code cuando venga de OpenAI. Nunca stack, nunca body.
+// `etapa` ayuda a distinguir qué paso falló sin filtrar entrada del usuario.
+function registrarFallo(etapa: string, usuarioId: string | null, error: unknown) {
+  const base = error instanceof Error ? error : new Error(typeof error === 'string' ? error : 'error_desconocido')
+  const info: Record<string, unknown> = {
+    etapa, usuario_id: usuarioId ? `${usuarioId.slice(0, 8)}…` : null,
+    nombre: base.name, mensaje: (base.message || '').slice(0, 300),
+  }
+  if (error instanceof OpenAI.APIError) {
+    info.openai_status = error.status
+    info.openai_code = (error as { code?: unknown }).code ?? null
+    info.openai_tipo = (error as { type?: unknown }).type ?? null
+  }
+  console.error('Asistente admin:', info)
+  return { codigo: `${etapa}:${base.name}` }
+}
 
 // FAST LOOK AI V5.1 · asistente administrativo.
 // POST con {mensaje, historial?} → devuelve una propuesta estructurada (no ejecuta).
@@ -27,13 +45,18 @@ const CuerpoSchema = z.object({
 export async function POST(request: Request) {
   const abort = new AbortController()
   const tmo = setTimeout(() => abort.abort(), TIEMPO_MAXIMO_MS)
+  let usuarioId: string | null = null
+  let etapa: 'auth' | 'modelo' | 'presupuesto' | 'entrada' | 'ia' | 'resolucion' | 'otros' = 'auth'
   try {
     const perfil = await obtenerPerfilAutenticado(request)
+    usuarioId = perfil.id
     if (perfil.rol !== 'Admin') return responder({ ok: false, mensaje: 'El asistente administrativo es sólo para el administrador.' }, 403)
 
+    etapa = 'modelo'
     const modelo = exigirModeloVision(process.env.OPENAI_VISION_MODEL || 'gpt-4o-mini')
 
     // Presupuesto: cuenta como una llamada estándar al mismo pool de visión.
+    etapa = 'presupuesto'
     const clienteAdmin = obtenerSupabaseAdmin()
     const registro = await registrarConsumo(clienteAdmin, perfil.id, modelo)
     if (!registro.ok) {
@@ -42,13 +65,16 @@ export async function POST(request: Request) {
       return responder({ ok: false, mensaje: registro.mensaje }, 500)
     }
 
+    etapa = 'entrada'
     const parse = CuerpoSchema.safeParse(await request.json().catch(() => null))
     if (!parse.success) return responder({ ok: false, mensaje: 'Entrada no válida.' }, 400)
     const { mensaje, historial = [] } = parse.data
 
+    etapa = 'ia'
     const propuesta = await proponerAccion(obtenerOpenAI(), mensaje, historial, modelo, { signal: abort.signal })
 
     // Resolver nombres textuales contra la base. Nunca inventamos UUIDs: devolvemos candidatos y la UI elige.
+    etapa = 'resolucion'
     const clienteUsuario = clienteSupabaseUsuario(request)
     const resolucion: { empleado?: Array<{ id: string; nombre: string; rol: string; activo: boolean }>; producto?: Array<{ id: string; nombre: string; codigo: string }> } = {}
 
@@ -74,10 +100,27 @@ export async function POST(request: Request) {
     return responder({ ok: true, propuesta, resolucion, presupuesto: registro.estado })
   } catch (error) {
     if (error instanceof ErrorAutenticacion) return responder({ ok: false, mensaje: error.message }, error.status)
-    if (error instanceof Error && error.name === 'AbortError') return responder({ ok: false, mensaje: 'El asistente tardó demasiado.' }, 504)
-    if (error instanceof z.ZodError) return responder({ ok: false, mensaje: 'La IA devolvió una propuesta no válida.' }, 502)
-    console.error('Asistente admin:', { nombre: error instanceof Error ? error.name : 'desc', mensaje: error instanceof Error ? error.message : 'sin mensaje' })
-    return responder({ ok: false, mensaje: 'No se pudo procesar la orden.' }, 500)
+    if (error instanceof ErrorModeloVision) {
+      const info = registrarFallo('modelo', usuarioId, error)
+      return responder({ ok: false, mensaje: 'Configuración del servidor: modelo de visión no permitido.', ...info }, 500)
+    }
+    if (error instanceof Error && error.name === 'AbortError') {
+      const info = registrarFallo(etapa, usuarioId, error)
+      return responder({ ok: false, mensaje: 'El asistente tardó demasiado.', ...info }, 504)
+    }
+    if (error instanceof z.ZodError) {
+      const info = registrarFallo('ia', usuarioId, error)
+      return responder({ ok: false, mensaje: 'La IA devolvió una propuesta no válida.', ...info }, 502)
+    }
+    if (error instanceof OpenAI.APIError) {
+      const info = registrarFallo('ia', usuarioId, error)
+      // 400 del modelo (schema rechazado, prompt inválido) no es error del cliente final; respondemos 502.
+      if (error.status === 429) return responder({ ok: false, mensaje: 'OpenAI rechazó por rate limit; intenta de nuevo.', ...info }, 429)
+      if (error.status && error.status >= 400 && error.status < 500) return responder({ ok: false, mensaje: 'La IA rechazó la petición. Reporta este código al administrador.', ...info }, 502)
+      return responder({ ok: false, mensaje: 'La IA no está disponible ahora.', ...info }, 502)
+    }
+    const info = registrarFallo(etapa, usuarioId, error)
+    return responder({ ok: false, mensaje: 'No se pudo procesar la orden.', ...info }, 500)
   } finally {
     clearTimeout(tmo)
   }
