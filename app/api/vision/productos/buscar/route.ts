@@ -1,9 +1,12 @@
 import { NextResponse } from 'next/server'
 import { ErrorAutenticacion, clienteSupabaseUsuario, obtenerPerfilAutenticado } from '@/lib/auth/servidor'
 import { buscarProductos } from '@/lib/asistente/buscadorProductos'
+import { refinarCoincidencias } from '@/lib/vision/refinarCoincidenciasProducto'
 
-// Autocompletar de productos para el selector del chat admin (V5.1.2). Reutiliza el buscador del asistente
-// — así resuelve plural/singular, acentos, variaciones y códigos. Lectura; sin presupuesto IA.
+// Autocompletar de productos para el selector del chat admin.
+// V5.1.2: reutiliza el buscador compartido (normaliza plural/singular, acentos, Levenshtein, códigos).
+// V5.1.3: refina con reglas duras del asistente para que "filtros de aceite" no devuelva tornillos.
+// Lectura; sin presupuesto IA.
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -18,18 +21,22 @@ export async function GET(request: Request) {
 
     const cliente = clienteSupabaseUsuario(request)
     const { coincidencias, productosParecidos } = await buscarProductos(q, perfil.rol, cliente)
-    const combinadas = [...coincidencias, ...productosParecidos].filter((c) => c.puntaje >= 0.45).slice(0, 10)
-    if (combinadas.length === 0) return responder({ ok: true, candidatos: [] })
+    const { confiables, posibles } = refinarCoincidencias(q, [...coincidencias, ...productosParecidos])
+    const elegidos = confiables.length > 0 ? confiables.slice(0, 10) : posibles.slice(0, 5)
+    if (elegidos.length === 0) return responder({ ok: true, candidatos: [] })
 
-    const ids = combinadas.map((c) => c.producto.id)
+    const ids = elegidos.map((c) => c.producto.id)
     const { data: fotos } = await cliente.from('productos').select('id, imagen_url, imagen_thumbnail_url').in('id', ids)
     const mapa = new Map(((fotos as Array<{ id: string; imagen_url: string | null; imagen_thumbnail_url: string | null }> | null) || []).map((f) => [f.id, f.imagen_thumbnail_url || f.imagen_url]))
-    const candidatos = combinadas.map((c) => ({
+    const soloUnoExacto = elegidos.length === 1 && elegidos[0].calidad === 'exacto'
+    const candidatos = elegidos.map((c) => ({
       id: c.producto.id, nombre: c.producto.nombre, codigo: c.producto.codigo,
       precio: c.producto.precio, existencia: c.producto.existencia,
       ubicacion: c.producto.ubicacion, categoria: c.producto.categoria,
       imagen_url: mapa.get(c.producto.id) ?? null,
       motivo: c.motivoCoincidencia, puntaje: c.puntaje,
+      calidad: c.calidad,
+      preseleccion_segura: c.preseleccion_segura && soloUnoExacto,
     }))
     return responder({ ok: true, candidatos })
   } catch (error) {

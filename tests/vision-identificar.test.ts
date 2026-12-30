@@ -853,7 +853,8 @@ test('V5.1.2 asistente-admin: resolverProducto reutiliza buscarProductos del asi
   // La raíz del bug "filtros de aceite" fue usar ilike literal; el fix es reutilizar buscarProductos (normaliza + Levenshtein).
   assert.match(src, /import\s+\{\s*buscarProductos\s*\}\s*from\s*'@\/lib\/asistente\/buscadorProductos'/, 'importa el buscador compartido')
   assert.match(src, /resolverProducto[\s\S]*buscarProductos\(/, 'resolverProducto delega en buscarProductos')
-  assert.match(src, /puntaje\s*>=\s*0\.45/, 'descarta matches débiles')
+  // V5.1.3: el umbral numérico se reemplazó por refinamiento con reglas duras — el refinador hace el trabajo.
+  assert.match(src, /refinarCoincidencias\(/, 'el refinador V5.1.3 descarta matches débiles por identidad')
   assert.match(src, /imagen_thumbnail_url\s*\|\|\s*(f\.)?imagen_url/, 'hidrata imagen con thumbnail primero')
 })
 
@@ -882,6 +883,171 @@ test('V5.1.2 CSS: el selector tiene estilos propios y respeta móvil + reduced-m
   assert.match(css, /\.fl-ai-selector-lista\s*\{[\s\S]*max-height:\s*240px/, 'lista con scroll acotado en desktop')
   assert.match(css, /@media\s*\(max-width:\s*640px\)[\s\S]*fl-ai-selector-lista[\s\S]*max-height:\s*50vh/, 'lista se ajusta en móvil')
   assert.match(css, /@media\s*\(max-width:\s*640px\)[\s\S]*fl-ai-propuesta\s*\{[^}]*padding-bottom:\s*96px/, 'padding inferior en móvil para que el carrito flotante no tape los botones')
+})
+
+// ---- V5.1.3: refinador del asistente — elimina falsos positivos como "tornillo" para "filtros de aceite" ----
+
+// Datos del almacén real: el tornillo FL-0325 colaba al top por un match en ubicación/proveedor/categoría,
+// aunque su nombre no tuviera nada en común con el término buscado.
+const PRODUCTOS_REALES = [
+  { producto: { id: 'p1', nombre: 'Filtro de aceite cualquiera', codigo: 'FL-0799', existencia: 10, precio: 0, ubicacion: 'A1', proveedor: 'Imsa', categoria: 'Filtro' }, puntaje: 0.9, motivoCoincidencia: 'Coincidencia por nombre' },
+  { producto: { id: 'p2', nombre: 'Tornillo cualquiera', codigo: 'FL-0325', existencia: 50, precio: 0, ubicacion: 'A1', proveedor: 'Aceite X', categoria: 'Sujeción' }, puntaje: 0.69, motivoCoincidencia: 'Coincidencia por proveedor' },
+  { producto: { id: 'p3', nombre: 'Foco LED', codigo: 'FL-0100', existencia: 5, precio: 0, ubicacion: 'B2', proveedor: 'OSRAM', categoria: 'Iluminación' }, puntaje: 0.55, motivoCoincidencia: 'Coincidencia por categoría' },
+  { producto: { id: 'p4', nombre: 'Filtro de aire', codigo: 'FL-0801', existencia: 8, precio: 0, ubicacion: 'A1', proveedor: 'Imsa', categoria: 'Filtro' }, puntaje: 0.82, motivoCoincidencia: 'Coincidencia por nombre' },
+  { producto: { id: 'p5', nombre: 'Puño de manubrio', codigo: 'FL-0501', existencia: 20, precio: 0, ubicacion: 'C1', proveedor: 'PROTAPER', categoria: 'Puños' }, puntaje: 0.5, motivoCoincidencia: 'Coincidencia por proveedor' },
+  { producto: { id: 'p6', nombre: 'Protector de manubrio', codigo: 'FL-0502', existencia: 15, precio: 0, ubicacion: 'C1', proveedor: 'ACERBIS', categoria: 'Puños' }, puntaje: 0.5, motivoCoincidencia: 'Coincidencia por proveedor' },
+  { producto: { id: 'p7', nombre: 'Cámara trasera 17"', codigo: 'FL-0601', existencia: 6, precio: 0, ubicacion: 'D1', proveedor: 'Pirelli', categoria: 'Llanta' }, puntaje: 0.48, motivoCoincidencia: 'Coincidencia por categoría' },
+  { producto: { id: 'p8', nombre: 'Llanta trasera 17"', codigo: 'FL-0602', existencia: 4, precio: 0, ubicacion: 'D1', proveedor: 'Pirelli', categoria: 'Llanta' }, puntaje: 0.8, motivoCoincidencia: 'Coincidencia por nombre' },
+  { producto: { id: 'p9', nombre: 'Arnés principal', codigo: 'FL-0701', existencia: 3, precio: 0, ubicacion: 'E1', proveedor: 'Italika', categoria: 'Eléctrico' }, puntaje: 0.7, motivoCoincidencia: 'Coincidencia por nombre' },
+  { producto: { id: 'p10', nombre: 'Cable de bujía', codigo: 'FL-0702', existencia: 7, precio: 0, ubicacion: 'E1', proveedor: 'Italika', categoria: 'Eléctrico' }, puntaje: 0.5, motivoCoincidencia: 'Coincidencia por proveedor' },
+] as const
+
+test('V5.1.3 refinador: "filtros de aceite" devuelve FL-0799 y excluye FL-0325 (tornillo)', async () => {
+  // @ts-expect-error TS nativo
+  const { refinarCoincidencias } = await import('../lib/vision/refinarCoincidenciasProducto.ts') as typeof import('../lib/vision/refinarCoincidenciasProducto')
+  const { confiables, posibles } = refinarCoincidencias('filtros de aceite', [...PRODUCTOS_REALES])
+  const ids = [...confiables, ...posibles].map((c) => c.producto.id)
+  assert.ok(ids.includes('p1'), 'FL-0799 debe estar presente')
+  assert.ok(!ids.includes('p2'), `FL-0325 (tornillo) NO debe aparecer; apareció. Lista: ${ids.join(',')}`)
+})
+
+test('V5.1.3 refinador: "filtro de aceite" (singular) también devuelve FL-0799', async () => {
+  // @ts-expect-error TS nativo
+  const { refinarCoincidencias } = await import('../lib/vision/refinarCoincidenciasProducto.ts') as typeof import('../lib/vision/refinarCoincidenciasProducto')
+  const { confiables } = refinarCoincidencias('filtro de aceite', [...PRODUCTOS_REALES])
+  assert.ok(confiables.some((c) => c.producto.id === 'p1'), 'FL-0799 debe estar en confiables para singular')
+})
+
+test('V5.1.3 refinador: "tornillo cualquiera" sí devuelve FL-0325 (identidad por nombre)', async () => {
+  // @ts-expect-error TS nativo
+  const { refinarCoincidencias } = await import('../lib/vision/refinarCoincidenciasProducto.ts') as typeof import('../lib/vision/refinarCoincidenciasProducto')
+  const { confiables, posibles } = refinarCoincidencias('tornillo', [...PRODUCTOS_REALES])
+  const todos = [...confiables, ...posibles]
+  assert.ok(todos.some((c) => c.producto.id === 'p2'), 'tornillo debe encontrar FL-0325')
+})
+
+test('V5.1.3 refinador: "filtros de aceite" nunca preselecciona tornillos ni nada por similitud débil', async () => {
+  // @ts-expect-error TS nativo
+  const { refinarCoincidencias } = await import('../lib/vision/refinarCoincidenciasProducto.ts') as typeof import('../lib/vision/refinarCoincidenciasProducto')
+  const { confiables, posibles } = refinarCoincidencias('filtros de aceite', [...PRODUCTOS_REALES])
+  const todos = [...confiables, ...posibles]
+  // Ninguno puede traer preseleccion_segura=true: no hay match de código exacto.
+  assert.ok(todos.every((c) => c.preseleccion_segura === false), 'sin match exacto por código, nadie se preselecciona')
+})
+
+test('V5.1.3 refinador: código exacto FL-0799 sí preselecciona (único inequívoco)', async () => {
+  // @ts-expect-error TS nativo
+  const { refinarCoincidencias } = await import('../lib/vision/refinarCoincidenciasProducto.ts') as typeof import('../lib/vision/refinarCoincidenciasProducto')
+  const { confiables } = refinarCoincidencias('FL-0799', [...PRODUCTOS_REALES])
+  assert.equal(confiables.length, 1, 'exactamente uno para el código')
+  assert.equal(confiables[0].producto.id, 'p1')
+  assert.equal(confiables[0].calidad, 'exacto')
+  assert.equal(confiables[0].preseleccion_segura, true)
+})
+
+test('V5.1.3 refinador: consultas genéricas ("universal", "cualquiera", "moto") devuelven lista vacía', async () => {
+  // @ts-expect-error TS nativo
+  const { refinarCoincidencias } = await import('../lib/vision/refinarCoincidenciasProducto.ts') as typeof import('../lib/vision/refinarCoincidenciasProducto')
+  for (const generica of ['universal', 'cualquiera', 'moto', 'accesorio']) {
+    const { confiables, posibles } = refinarCoincidencias(generica, [...PRODUCTOS_REALES])
+    assert.equal(confiables.length + posibles.length, 0, `consulta "${generica}" NO debe devolver resultados (sin identidad)`)
+  }
+})
+
+test('V5.1.3 refinador: filtro de aire vs filtro de aceite — distingue familias cercanas', async () => {
+  // @ts-expect-error TS nativo
+  const { refinarCoincidencias } = await import('../lib/vision/refinarCoincidenciasProducto.ts') as typeof import('../lib/vision/refinarCoincidenciasProducto')
+  const aceite = refinarCoincidencias('filtro de aceite', [...PRODUCTOS_REALES])
+  const aire = refinarCoincidencias('filtro de aire', [...PRODUCTOS_REALES])
+  // "filtro de aceite" prioriza FL-0799 en confiables; FL-0801 (aire) aparece sólo como posible (comparte "filtro").
+  assert.equal(aceite.confiables[0].producto.id, 'p1')
+  assert.ok(aceite.posibles.every((c) => c.producto.id !== 'p1'))
+  assert.equal(aire.confiables[0].producto.id, 'p4', 'FL-0801 primero para "filtro de aire"')
+})
+
+test('V5.1.3 refinador: puño vs protector — no mezcla aunque compartan ubicación/proveedor', async () => {
+  // @ts-expect-error TS nativo
+  const { refinarCoincidencias } = await import('../lib/vision/refinarCoincidenciasProducto.ts') as typeof import('../lib/vision/refinarCoincidenciasProducto')
+  const puno = refinarCoincidencias('puño de manubrio', [...PRODUCTOS_REALES])
+  const todos = [...puno.confiables, ...puno.posibles]
+  assert.ok(todos.some((c) => c.producto.id === 'p5'), 'puño devuelve FL-0501')
+  // El protector FL-0502 comparte "manubrio" pero no "puño" → cae como posible, no como confiable.
+  assert.ok(puno.confiables.every((c) => c.producto.id !== 'p6'), 'protector NO entra como confiable al buscar puño')
+})
+
+test('V5.1.3 refinador: foco/faro — identidad por nombre, ignora categoría "Iluminación"', async () => {
+  // @ts-expect-error TS nativo
+  const { refinarCoincidencias } = await import('../lib/vision/refinarCoincidenciasProducto.ts') as typeof import('../lib/vision/refinarCoincidenciasProducto')
+  const r = refinarCoincidencias('foco LED', [...PRODUCTOS_REALES])
+  const ids = [...r.confiables, ...r.posibles].map((c) => c.producto.id)
+  assert.ok(ids.includes('p3'), 'FL-0100 devuelto para "foco LED"')
+  assert.ok(!ids.includes('p2'), 'tornillo no cae por "LED" como substring en nada')
+})
+
+test('V5.1.3 refinador: cámara vs llanta — distingue aunque ambos compartan medida y proveedor', async () => {
+  // @ts-expect-error TS nativo
+  const { refinarCoincidencias } = await import('../lib/vision/refinarCoincidenciasProducto.ts') as typeof import('../lib/vision/refinarCoincidenciasProducto')
+  const camara = refinarCoincidencias('cámara 17', [...PRODUCTOS_REALES])
+  const llanta = refinarCoincidencias('llanta 17', [...PRODUCTOS_REALES])
+  assert.ok(camara.confiables.some((c) => c.producto.id === 'p7'), 'cámara devuelve FL-0601')
+  assert.ok(camara.confiables.every((c) => c.producto.id !== 'p8'), 'cámara NO devuelve llanta como confiable')
+  assert.ok(llanta.confiables.some((c) => c.producto.id === 'p8'), 'llanta devuelve FL-0602')
+})
+
+test('V5.1.3 refinador: arnés vs cable — no se confunden pese a misma categoría/proveedor', async () => {
+  // @ts-expect-error TS nativo
+  const { refinarCoincidencias } = await import('../lib/vision/refinarCoincidenciasProducto.ts') as typeof import('../lib/vision/refinarCoincidenciasProducto')
+  const arnes = refinarCoincidencias('arnés principal', [...PRODUCTOS_REALES])
+  const cable = refinarCoincidencias('cable de bujía', [...PRODUCTOS_REALES])
+  assert.equal(arnes.confiables[0]?.producto.id, 'p9')
+  assert.ok(arnes.confiables.every((c) => c.producto.id !== 'p10'))
+  assert.equal(cable.confiables[0]?.producto.id, 'p10')
+})
+
+test('V5.1.3 refinador: palabras ultra-genéricas no confunden ("filtros" solo vs "filtros de aceite")', async () => {
+  // @ts-expect-error TS nativo
+  const { refinarCoincidencias } = await import('../lib/vision/refinarCoincidenciasProducto.ts') as typeof import('../lib/vision/refinarCoincidenciasProducto')
+  const todos = refinarCoincidencias('filtros', [...PRODUCTOS_REALES])
+  // "filtros" solo: ambos (FL-0799 y FL-0801) son confiables porque el único token distintivo está en el nombre.
+  const ids = todos.confiables.map((c) => c.producto.id).sort()
+  assert.deepEqual(ids, ['p1', 'p4'], 'sólo los filtros de aceite y aire son confiables')
+  assert.ok(todos.confiables.every((c) => c.producto.id !== 'p2'), 'tornillo no entra por sólo "filtros"')
+})
+
+test('V5.1.3 refinador: tokens distintivos quitan stopwords (de, del, la, con, para)', async () => {
+  // @ts-expect-error TS nativo
+  const { tokensDistintivos } = await import('../lib/vision/refinarCoincidenciasProducto.ts') as typeof import('../lib/vision/refinarCoincidenciasProducto')
+  assert.deepEqual(tokensDistintivos('filtros de aceite'), ['filtro', 'aceite'])
+  assert.deepEqual(tokensDistintivos('puño de manubrio para moto'), ['puno', 'manubrio']) // normaliza acentos; "moto" cae en GENERICAS
+  assert.deepEqual(tokensDistintivos('arnés principal'), ['arnes', 'principal'])
+})
+
+test('V5.1.3 UI selector: cancela peticiones en curso cuando cambia la consulta (AbortController)', () => {
+  const src = readFileSync(new URL('../components/fast-look-ai/SelectorProductoInteligente.tsx', import.meta.url), 'utf8')
+  assert.match(src, /new AbortController\(\)/, 'instancia un AbortController por búsqueda')
+  assert.match(src, /peticionActual\.current\.abort\(\)/, 'aborta la petición anterior cuando cambia la consulta')
+  assert.match(src, /signal:\s*controlador\.signal/, 'propaga el signal al fetch')
+  assert.match(src, /AbortError/, 'ignora AbortError como error visible')
+})
+
+test('V5.1.3 UI chat: nunca preselecciona por similitud — sólo cuando preseleccion_segura=true', () => {
+  const src = readFileSync(new URL('../components/fast-look-ai/ChatAdministrativo.tsx', import.meta.url), 'utf8')
+  assert.match(src, /preseleccion_segura\s*===\s*true/, 'condición explícita en la preselección')
+  // Negativo: la vieja forma "length === 1 → setProductosElegidos" sin flag no debe existir.
+  assert.doesNotMatch(src, /producto\?\.length === 1\) setProductosElegidos\(\[p\.resolucion\.producto\[0\]\]\)/, 'no preselecciona por similitud')
+})
+
+test('V5.1.3 asistente-admin: resolverProducto usa el refinador y propaga preseleccion_segura', () => {
+  const src = readFileSync(new URL('../app/api/vision/asistente-admin/route.ts', import.meta.url), 'utf8')
+  assert.match(src, /import\s+\{\s*refinarCoincidencias\s*\}\s*from\s*'@\/lib\/vision\/refinarCoincidenciasProducto'/, 'importa el refinador')
+  assert.match(src, /refinarCoincidencias\(/, 'lo llama en resolverProducto')
+  assert.match(src, /preseleccion_segura:\s*c\.preseleccion_segura\s*&&\s*soloUnoExacto/, 'sólo preselecciona si es único y por código exacto')
+})
+
+test('V5.1.3 productos/buscar: también refina — autocompletar comparte el mismo criterio', () => {
+  const src = readFileSync(new URL('../app/api/vision/productos/buscar/route.ts', import.meta.url), 'utf8')
+  assert.match(src, /refinarCoincidencias\(/, 'autocompletar aplica el mismo refinador')
+  assert.match(src, /calidad:\s*c\.calidad/, 'propaga la calidad al cliente')
 })
 
 test('comparacion visual: si ningún candidato trae imagen, devuelve la lista intacta sin llamar al modelo', async () => {

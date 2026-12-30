@@ -55,7 +55,11 @@ export default function ChatAdministrativo() {
       setPropuesta({ propuesta: p.propuesta, resolucion: p.resolucion || {} })
       // Preselección si hay un único candidato.
       if (p.resolucion?.empleado?.length === 1) setEmpleadoElegido(p.resolucion.empleado[0])
-      if (p.resolucion?.producto?.length === 1) setProductosElegidos([p.resolucion.producto[0]])
+      // V5.1.3: sólo preseleccionamos cuando el servidor marca preseleccion_segura (código exacto único). La
+      // similitud por nombre o campos secundarios NO auto-selecciona — evita el bug "tornillo preseleccionado
+      // para filtros de aceite".
+      const unico = p.resolucion?.producto?.length === 1 ? p.resolucion.producto[0] : null
+      if (unico && unico.preseleccion_segura === true) setProductosElegidos([unico])
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Fallo de red')
     } finally {

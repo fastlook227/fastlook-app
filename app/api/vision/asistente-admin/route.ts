@@ -9,8 +9,9 @@ import { ErrorModeloVision, exigirModeloVision } from '@/lib/vision/identificar'
 import { proponerAccion } from '@/lib/vision/asistenteAdmin'
 import { buscarPorNombre, listarEmpleados, type EmpleadoDirectorio } from '@/lib/vision/directorioEmpleados'
 import { buscarProductos } from '@/lib/asistente/buscadorProductos'
+import { refinarCoincidencias } from '@/lib/vision/refinarCoincidenciasProducto'
 
-interface CandidatoProductoChat { id: string; nombre: string; codigo: string; precio: number; existencia: number; ubicacion: string; categoria: string; imagen_url: string | null; motivo: string; puntaje: number }
+interface CandidatoProductoChat { id: string; nombre: string; codigo: string; precio: number; existencia: number; ubicacion: string; categoria: string; imagen_url: string | null; motivo: string; puntaje: number; calidad: 'exacto' | 'confiable' | 'posible'; preseleccion_segura: boolean }
 
 // Logging seguro: nombre + mensaje acotado + status/code cuando venga de OpenAI. Nunca stack, nunca body.
 // `etapa` ayuda a distinguir qué paso falló sin filtrar entrada del usuario.
@@ -91,22 +92,28 @@ export async function POST(request: Request) {
       return buscarPorNombre(directorio.empleados, pista, 5)
     }
 
-    // Reusa el buscador del asistente (normaliza acentos/mayúsculas, Levenshtein, códigos). Resuelve plural/singular
-    // y variaciones que ilike no detectaba ("filtros de aceite" → "FILTRO DE ACEITE").
+    // Reusa el buscador compartido y refina con reglas duras del asistente (identidad por nombre + código exacto,
+    // nunca por ubicación/proveedor/categoría). V5.1.3: elimina falsos positivos como "tornillo cualquiera"
+    // cuando se busca "filtros de aceite".
     const resolverProducto = async (pista: string): Promise<CandidatoProductoChat[]> => {
       const { coincidencias, productosParecidos } = await buscarProductos(pista, perfil.rol, clienteUsuario)
-      const combinadas = [...coincidencias, ...productosParecidos].filter((c) => c.puntaje >= 0.45).slice(0, 10)
-      if (combinadas.length === 0) return []
-      // Hidrata imagen_url en una consulta por id.
-      const ids = combinadas.map((c) => c.producto.id)
+      const { confiables, posibles } = refinarCoincidencias(pista, [...coincidencias, ...productosParecidos])
+      // Prioridad: confiables primero; si hay al menos uno, no mezclamos posibles. Si no hay, mostramos posibles como sugerencia secundaria.
+      const elegidos = confiables.length > 0 ? confiables.slice(0, 10) : posibles.slice(0, 5)
+      if (elegidos.length === 0) return []
+      const ids = elegidos.map((c) => c.producto.id)
       const { data: fotos } = await clienteUsuario.from('productos').select('id, imagen_url, imagen_thumbnail_url').in('id', ids)
       const mapa = new Map(((fotos as Array<{ id: string; imagen_url: string | null; imagen_thumbnail_url: string | null }> | null) || []).map((f) => [f.id, f.imagen_thumbnail_url || f.imagen_url]))
-      return combinadas.map((c) => ({
+      // Preselección segura: sólo si hay EXACTAMENTE UN candidato y es por código exacto.
+      const soloUnoExacto = elegidos.length === 1 && elegidos[0].calidad === 'exacto'
+      return elegidos.map((c) => ({
         id: c.producto.id, nombre: c.producto.nombre, codigo: c.producto.codigo,
         precio: c.producto.precio, existencia: c.producto.existencia,
         ubicacion: c.producto.ubicacion, categoria: c.producto.categoria,
         imagen_url: mapa.get(c.producto.id) ?? null,
         motivo: c.motivoCoincidencia, puntaje: c.puntaje,
+        calidad: c.calidad,
+        preseleccion_segura: c.preseleccion_segura && soloUnoExacto,
       }))
     }
 
