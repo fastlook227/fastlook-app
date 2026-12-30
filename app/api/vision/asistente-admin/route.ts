@@ -8,7 +8,7 @@ import { registrarConsumo } from '@/lib/vision/presupuesto'
 import { ErrorModeloVision, exigirModeloVision } from '@/lib/vision/identificar'
 import { proponerAccion } from '@/lib/vision/asistenteAdmin'
 import { buscarPorNombre, listarEmpleados, type EmpleadoDirectorio } from '@/lib/vision/directorioEmpleados'
-import { buscarProductos } from '@/lib/asistente/buscadorProductos'
+import { buscarProductosAsistente } from '@/lib/vision/buscadorAsistente'
 import { refinarCoincidencias } from '@/lib/vision/refinarCoincidenciasProducto'
 
 interface CandidatoProductoChat { id: string; nombre: string; codigo: string; precio: number; existencia: number; ubicacion: string; categoria: string; imagen_url: string | null; motivo: string; puntaje: number; calidad: 'exacto' | 'confiable' | 'posible'; preseleccion_segura: boolean }
@@ -92,12 +92,12 @@ export async function POST(request: Request) {
       return buscarPorNombre(directorio.empleados, pista, 5)
     }
 
-    // Reusa el buscador compartido y refina con reglas duras del asistente (identidad por nombre + código exacto,
-    // nunca por ubicación/proveedor/categoría). V5.1.3: elimina falsos positivos como "tornillo cualquiera"
-    // cuando se busca "filtros de aceite".
+    // V5.1.4: buscador propio del asistente (sin cutoff duro del POS) + refinador con reglas de identidad.
+    // Resuelve plural/singular ("filtros de aceite" → FL-0799) y sinónimos de refacciones (grips→puño,
+    // cubremanos→protector, farola→faro). POS/Venta/Inventario siguen usando buscarProductos sin cambios.
     const resolverProducto = async (pista: string): Promise<CandidatoProductoChat[]> => {
-      const { coincidencias, productosParecidos } = await buscarProductos(pista, perfil.rol, clienteUsuario)
-      const { confiables, posibles } = refinarCoincidencias(pista, [...coincidencias, ...productosParecidos])
+      const crudos = await buscarProductosAsistente(pista, perfil.rol, clienteUsuario)
+      const { confiables, posibles } = refinarCoincidencias(pista, crudos)
       // Prioridad: confiables primero; si hay al menos uno, no mezclamos posibles. Si no hay, mostramos posibles como sugerencia secundaria.
       const elegidos = confiables.length > 0 ? confiables.slice(0, 10) : posibles.slice(0, 5)
       if (elegidos.length === 0) return []

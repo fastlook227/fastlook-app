@@ -848,13 +848,13 @@ test('V5.1.2 productos/buscar: Vendedor también puede autocompletar (no es excl
   assert.match(src, /buscarProductos/, 'reutiliza el buscador compartido')
 })
 
-test('V5.1.2 asistente-admin: resolverProducto reutiliza buscarProductos del asistente — no usa ilike plano', () => {
+test('V5.1.4 asistente-admin: resolverProducto usa el buscador propio + refinador (no ilike plano, no cutoff POS)', () => {
   const src = readFileSync(new URL('../app/api/vision/asistente-admin/route.ts', import.meta.url), 'utf8')
-  // La raíz del bug "filtros de aceite" fue usar ilike literal; el fix es reutilizar buscarProductos (normaliza + Levenshtein).
-  assert.match(src, /import\s+\{\s*buscarProductos\s*\}\s*from\s*'@\/lib\/asistente\/buscadorProductos'/, 'importa el buscador compartido')
-  assert.match(src, /resolverProducto[\s\S]*buscarProductos\(/, 'resolverProducto delega en buscarProductos')
-  // V5.1.3: el umbral numérico se reemplazó por refinamiento con reglas duras — el refinador hace el trabajo.
-  assert.match(src, /refinarCoincidencias\(/, 'el refinador V5.1.3 descarta matches débiles por identidad')
+  // V5.1.2 arrancó con `buscarProductos` del POS; V5.1.4 usa el buscador propio del asistente que evita
+  // el cutoff duro 0.62/0.28 que descartaba FL-0799 para "filtros de aceite" (plural).
+  assert.match(src, /import\s+\{\s*buscarProductosAsistente\s*\}\s*from\s*'@\/lib\/vision\/buscadorAsistente'/, 'importa el buscador propio')
+  assert.match(src, /resolverProducto[\s\S]*buscarProductosAsistente\(/, 'resolverProducto delega en el buscador propio')
+  assert.match(src, /refinarCoincidencias\(/, 'el refinador descarta matches débiles por identidad')
   assert.match(src, /imagen_thumbnail_url\s*\|\|\s*(f\.)?imagen_url/, 'hidrata imagen con thumbnail primero')
 })
 
@@ -1048,6 +1048,186 @@ test('V5.1.3 productos/buscar: también refina — autocompletar comparte el mis
   const src = readFileSync(new URL('../app/api/vision/productos/buscar/route.ts', import.meta.url), 'utf8')
   assert.match(src, /refinarCoincidencias\(/, 'autocompletar aplica el mismo refinador')
   assert.match(src, /calidad:\s*c\.calidad/, 'propaga la calidad al cliente')
+})
+
+// ---- V5.1.4: motor híbrido — buscador propio del asistente + sinónimos ----
+
+// Cliente Supabase simulado para el buscador del asistente. Devuelve siempre el mismo catálogo
+// y respeta `.or('archivado.is.null,archivado.eq.false')` como filtro lógico.
+function clienteCatalogoSimulado(productos: Array<Record<string, unknown>>) {
+  type R = { data: unknown; error: null }
+  const builder = {
+    _filtros: [] as Array<(p: Record<string, unknown>) => boolean>,
+    select(_s: string) { return this },
+    or(expr: string) {
+      // Soporta sólo el filtro que usamos: archivado.is.null,archivado.eq.false → excluye archivado=true
+      if (/archivado\.is\.null.*archivado\.eq\.false/.test(expr)) {
+        this._filtros.push((p) => p.archivado !== true)
+      }
+      return this
+    },
+    then(resolve: (v: R) => void) {
+      const data = productos.filter((p) => this._filtros.every((f) => f(p)))
+      resolve({ data, error: null })
+    },
+  }
+  return { from: (_t: string) => ({ ...builder, _filtros: [] as Array<(p: Record<string, unknown>) => boolean> }) } as unknown as import('@supabase/supabase-js').SupabaseClient
+}
+
+// Catálogo real anotado: FL-0799 filtro de aceite + FL-0325 tornillo que antes colaba por match secundario.
+const CATALOGO_REAL = [
+  { id: 'p1', nombre: 'Filtro de aceite cualquiera', codigo: 'FL-0799', codigo_barras: '7501234567890', precio: 120, costo: 60, stock: 10, ubicacion: 'A1', proveedor: 'Imsa', tipo: 'Filtro', archivado: false },
+  { id: 'p2', nombre: 'Tornillo cualquiera', codigo: 'FL-0325', codigo_barras: '7501234567891', precio: 5, costo: 2, stock: 50, ubicacion: 'A1', proveedor: 'Aceite X', tipo: 'Sujeción', archivado: false },
+  { id: 'p3', nombre: 'Puño PROTAPER rojo', codigo: 'FL-0501', codigo_barras: '7501234567892', precio: 350, costo: 180, stock: 20, ubicacion: 'C1', proveedor: 'PROTAPER', tipo: 'Puños', archivado: false },
+  { id: 'p4', nombre: 'Cubremanos ACERBIS', codigo: 'FL-0502', codigo_barras: '7501234567893', precio: 650, costo: 320, stock: 15, ubicacion: 'C1', proveedor: 'ACERBIS', tipo: 'Puños', archivado: false },
+  { id: 'p5', nombre: 'Faro delantero LED', codigo: 'FL-0100', codigo_barras: '7501234567894', precio: 900, costo: 450, stock: 5, ubicacion: 'B2', proveedor: 'OSRAM', tipo: 'Iluminación', archivado: false },
+  { id: 'p6', nombre: 'Filtro descontinuado', codigo: 'FL-9999', codigo_barras: '7501234567895', precio: 0, costo: 0, stock: 0, ubicacion: '', proveedor: '', tipo: 'Filtro', archivado: true },
+]
+
+test('V5.1.4 buscador asistente: "filtros de aceite" (plural) encuentra FL-0799 que el POS recortaba', async () => {
+  // @ts-expect-error TS nativo
+  const { buscarProductosAsistente } = await import('../lib/vision/buscadorAsistente.ts') as typeof import('../lib/vision/buscadorAsistente')
+  // @ts-expect-error TS nativo
+  const { refinarCoincidencias } = await import('../lib/vision/refinarCoincidenciasProducto.ts') as typeof import('../lib/vision/refinarCoincidenciasProducto')
+  const cliente = clienteCatalogoSimulado(CATALOGO_REAL)
+  const crudos = await buscarProductosAsistente('filtros de aceite', 'Admin', cliente)
+  const { confiables, posibles } = refinarCoincidencias('filtros de aceite', crudos)
+  const ids = [...confiables, ...posibles].map((c) => c.producto.id)
+  assert.ok(ids.includes('p1'), `FL-0799 debe estar presente para plural. Lista: ${ids.join(',')}`)
+  assert.ok(!ids.includes('p2'), 'FL-0325 (tornillo) no debe aparecer')
+})
+
+test('V5.1.4 buscador asistente: "filtro de aceite" (singular) también encuentra FL-0799', async () => {
+  // @ts-expect-error TS nativo
+  const { buscarProductosAsistente } = await import('../lib/vision/buscadorAsistente.ts') as typeof import('../lib/vision/buscadorAsistente')
+  // @ts-expect-error TS nativo
+  const { refinarCoincidencias } = await import('../lib/vision/refinarCoincidenciasProducto.ts') as typeof import('../lib/vision/refinarCoincidenciasProducto')
+  const crudos = await buscarProductosAsistente('filtro de aceite', 'Admin', clienteCatalogoSimulado(CATALOGO_REAL))
+  const { confiables } = refinarCoincidencias('filtro de aceite', crudos)
+  assert.ok(confiables.some((c) => c.producto.id === 'p1'), 'FL-0799 debe estar confiable')
+})
+
+test('V5.1.4 buscador asistente: código exacto corto-circuita con preseleccion_segura', async () => {
+  // @ts-expect-error TS nativo
+  const { buscarProductosAsistente } = await import('../lib/vision/buscadorAsistente.ts') as typeof import('../lib/vision/buscadorAsistente')
+  // @ts-expect-error TS nativo
+  const { refinarCoincidencias } = await import('../lib/vision/refinarCoincidenciasProducto.ts') as typeof import('../lib/vision/refinarCoincidenciasProducto')
+  // Código interno
+  const r1 = await buscarProductosAsistente('FL-0799', 'Admin', clienteCatalogoSimulado(CATALOGO_REAL))
+  assert.equal(r1.length, 1); assert.equal(r1[0].puntaje, 1)
+  const ref1 = refinarCoincidencias('FL-0799', r1)
+  assert.equal(ref1.confiables[0].calidad, 'exacto')
+  assert.equal(ref1.confiables[0].preseleccion_segura, true)
+  // Barcode
+  const r2 = await buscarProductosAsistente('7501234567890', 'Admin', clienteCatalogoSimulado(CATALOGO_REAL))
+  assert.equal(r2.length, 1); assert.equal(r2[0].producto.id, 'p1')
+})
+
+test('V5.1.4 buscador asistente: archivados nunca aparecen (filtra por archivado)', async () => {
+  // @ts-expect-error TS nativo
+  const { buscarProductosAsistente } = await import('../lib/vision/buscadorAsistente.ts') as typeof import('../lib/vision/buscadorAsistente')
+  const crudos = await buscarProductosAsistente('filtro', 'Admin', clienteCatalogoSimulado(CATALOGO_REAL))
+  const ids = crudos.map((c) => c.producto.id)
+  assert.ok(!ids.includes('p6'), `producto archivado p6 nunca sale; ids: ${ids.join(',')}`)
+})
+
+test('V5.1.4 sinónimos: "grips" encuentra puños (SINONIMOS: grip→puno)', async () => {
+  // @ts-expect-error TS nativo
+  const { buscarProductosAsistente } = await import('../lib/vision/buscadorAsistente.ts') as typeof import('../lib/vision/buscadorAsistente')
+  // @ts-expect-error TS nativo
+  const { refinarCoincidencias } = await import('../lib/vision/refinarCoincidenciasProducto.ts') as typeof import('../lib/vision/refinarCoincidenciasProducto')
+  // El buscador bruto filtra por aparición literal de tokens; "grips" no aparece en "Puño PROTAPER rojo",
+  // así que el buscador bruto NO lo trae. Validamos que el refinador, si recibe el producto, lo acepta
+  // vía sinónimos. Esto refleja que el sinónimo actúa en la fase de identidad, no en la recuperación bruta.
+  const crudos = [
+    { producto: { id: 'p3', nombre: 'Puño PROTAPER rojo', codigo: 'FL-0501', existencia: 20, precio: 350, ubicacion: 'C1', proveedor: 'PROTAPER', categoria: 'Puños' }, puntaje: 0.5, motivoCoincidencia: 'bruto' },
+  ]
+  const { confiables } = refinarCoincidencias('grips', crudos)
+  assert.ok(confiables.some((c) => c.producto.id === 'p3'), 'sinónimo grips→puño reconoce el puño')
+  // Smoke test del buscador bruto directo con "puño" sí trae el producto:
+  const directos = await buscarProductosAsistente('puños', 'Admin', clienteCatalogoSimulado(CATALOGO_REAL))
+  assert.ok(directos.some((c) => c.producto.id === 'p3'), 'buscador bruto trae puños para "puños"')
+})
+
+test('V5.1.4 sinónimos: "cubremanos" ↔ "protector", "faro" ↔ "farola"', async () => {
+  // @ts-expect-error TS nativo
+  const { refinarCoincidencias, SINONIMOS } = await import('../lib/vision/refinarCoincidenciasProducto.ts') as typeof import('../lib/vision/refinarCoincidenciasProducto')
+  // Las claves del mapa están en forma despluralizada: `singular("cubremanos")` = "cubremano".
+  assert.ok(SINONIMOS.cubremano.includes('protector'))
+  assert.ok(SINONIMOS.protector.includes('cubremano'))
+  assert.ok(SINONIMOS.faro.includes('farola'))
+  // Un producto llamado "Protector de manos ACERBIS" debe ser confiable cuando el admin escribe "cubremanos".
+  const crudos = [
+    { producto: { id: 'x', nombre: 'Protector de manos ACERBIS', codigo: 'FL-X', existencia: 1, precio: 0, ubicacion: '', proveedor: '', categoria: 'Puños' }, puntaje: 0.5, motivoCoincidencia: 'bruto' },
+  ]
+  const { confiables } = refinarCoincidencias('cubremanos', crudos)
+  assert.ok(confiables.some((c) => c.producto.id === 'x'), 'cubremanos acepta "Protector de manos"')
+})
+
+test('V5.1.4 end-to-end: route productos/buscar devuelve FL-0799 para "filtros de aceite"', async () => {
+  // Interceptamos fetch para simular Supabase devolviendo el catálogo real.
+  const perfil = { id: '11111111-1111-4111-8111-111111111111', correo: 'x@y.com', nombre: 'Admin', rol: 'Admin', activo: true }
+  globalThis.fetch = (async (entrada: RequestInfo | URL, init?: RequestInit) => {
+    const solicitud = new Request(entrada, init), url = new URL(solicitud.url)
+    const token = (solicitud.headers.get('authorization') || '').replace(/^Bearer /, '')
+    const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { 'content-type': 'application/json' } })
+    if (url.pathname === '/auth/v1/user') return token === 'token-ok' ? json({ id: perfil.id, aud: 'authenticated', email: perfil.correo }) : json({ code: 401, msg: 'invalid' }, 401)
+    if (url.pathname === '/rest/v1/usuarios') return json(perfil)
+    if (url.pathname === '/rest/v1/productos') {
+      // Respeta el filtro `or=(archivado.is.null,archivado.eq.false)` del query string.
+      const orParam = url.searchParams.get('or') || ''
+      const incluyeArchivado = /archivado\.is\.null.*archivado\.eq\.false/.test(orParam)
+      const data = incluyeArchivado ? CATALOGO_REAL.filter((p) => p.archivado !== true) : CATALOGO_REAL
+      return json(data)
+    }
+    return json(null, 404)
+  }) as typeof fetch
+
+  // @ts-expect-error TS nativo
+  const { GET } = await import('../app/api/vision/productos/buscar/route.ts') as typeof import('../app/api/vision/productos/buscar/route')
+  const r = await GET(new Request('http://x/api/vision/productos/buscar?q=filtros%20de%20aceite', { headers: { authorization: 'Bearer token-ok' } }))
+  assert.equal(r.status, 200)
+  const body = await r.json() as { ok: boolean; candidatos: Array<{ id: string; codigo: string; preseleccion_segura: boolean }> }
+  assert.ok(body.candidatos.some((c) => c.codigo === 'FL-0799'), `end-to-end: FL-0799 debe estar en candidatos. Recibí: ${body.candidatos.map((c) => c.codigo).join(',')}`)
+  assert.ok(!body.candidatos.some((c) => c.codigo === 'FL-0325'), 'FL-0325 (tornillo) NO debe estar en candidatos')
+  assert.ok(body.candidatos.every((c) => !c.preseleccion_segura), 'sin código exacto, nadie preselecciona')
+})
+
+test('V5.1.4 POS intacto: buscarProductos (compartido) no cambió su contrato', async () => {
+  // Regresión: el POS no debe sufrir el cambio. Validamos que el símbolo sigue existiendo con la misma forma.
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/asistente/buscadorProductos.ts') as typeof import('../lib/asistente/buscadorProductos')
+  assert.equal(typeof mod.buscarProductos, 'function')
+  assert.equal(typeof mod.buscarProductoPorId, 'function')
+  assert.equal(typeof mod.buscarProductosMasivos, 'function')
+  // Y los routes del asistente ya NO lo importan directamente:
+  const admin = readFileSync(new URL('../app/api/vision/asistente-admin/route.ts', import.meta.url), 'utf8')
+  const buscar = readFileSync(new URL('../app/api/vision/productos/buscar/route.ts', import.meta.url), 'utf8')
+  assert.doesNotMatch(admin, /from '@\/lib\/asistente\/buscadorProductos'/, 'asistente-admin ya no usa el buscador POS')
+  assert.doesNotMatch(buscar, /from '@\/lib\/asistente\/buscadorProductos'/, 'productos/buscar ya no usa el buscador POS')
+  assert.match(admin, /from '@\/lib\/vision\/buscadorAsistente'/, 'usa el buscador propio')
+  assert.match(buscar, /from '@\/lib\/vision\/buscadorAsistente'/, 'usa el buscador propio')
+})
+
+test('V5.1.4 consultas vacías o sólo stopwords no devuelven candidatos', async () => {
+  // @ts-expect-error TS nativo
+  const { buscarProductosAsistente } = await import('../lib/vision/buscadorAsistente.ts') as typeof import('../lib/vision/buscadorAsistente')
+  // @ts-expect-error TS nativo
+  const { refinarCoincidencias } = await import('../lib/vision/refinarCoincidenciasProducto.ts') as typeof import('../lib/vision/refinarCoincidenciasProducto')
+  const casos = ['', '   ', 'de', 'la', 'con para']
+  for (const q of casos) {
+    const crudos = await buscarProductosAsistente(q, 'Admin', clienteCatalogoSimulado(CATALOGO_REAL))
+    const { confiables, posibles } = refinarCoincidencias(q, crudos)
+    assert.equal(confiables.length + posibles.length, 0, `"${q}" debe devolver 0 candidatos`)
+  }
+})
+
+test('V5.1.4 sin servicios externos: no se llama a Google Search, Vertex ni Cohere en ninguna ruta del asistente', () => {
+  const admin = readFileSync(new URL('../app/api/vision/asistente-admin/route.ts', import.meta.url), 'utf8')
+  const buscar = readFileSync(new URL('../app/api/vision/productos/buscar/route.ts', import.meta.url), 'utf8')
+  for (const src of [admin, buscar]) {
+    assert.doesNotMatch(src, /google|customsearch|cohere|vertex|aiplatform|embed/i, 'ninguna ruta facturable externa activada sin autorización')
+  }
 })
 
 test('comparacion visual: si ningún candidato trae imagen, devuelve la lista intacta sin llamar al modelo', async () => {

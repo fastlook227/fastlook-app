@@ -33,6 +33,36 @@ export const normalizarEspanol = (valor: string): string =>
 
 const compactar = (valor: string): string => normalizarEspanol(valor).replace(/\s/g, '')
 
+// Mapa reducido de sinónimos de refacciones de motocicleta en español mexicano.
+// Pensado como *inclusivo*: buscar "grips" encuentra "puño"; buscar "cubremanos" encuentra "protector".
+// Cada clave está ya normalizada (sin acento, en singular, minúsculas); el valor es el conjunto de formas
+// equivalentes que deben buscarse en el nombre del producto.
+// Importante: no acepta compatibilidades mecánicas (ej. "150Z"), sólo nombres léxicos.
+export const SINONIMOS: Record<string, string[]> = {
+  puno: ['puno', 'grip', 'empunadura'],
+  grip: ['grip', 'puno', 'empunadura'],
+  empunadura: ['empunadura', 'puno', 'grip'],
+  // Clave en forma despluralizada: `singular("cubremanos")` = "cubremano".
+  cubremano: ['cubremano', 'protector'],
+  protector: ['protector', 'cubremano'],
+  faro: ['faro', 'farola'],
+  farola: ['farola', 'faro'],
+  camara: ['camara', 'tubo', 'neumatico'],
+  tubo: ['tubo', 'camara'],
+  arnes: ['arnes'],
+  cable: ['cable'],
+  filtro: ['filtro'],
+  aceite: ['aceite'],
+  bujia: ['bujia'],
+  balata: ['balata', 'pastilla'],
+  pastilla: ['pastilla', 'balata'],
+  llanta: ['llanta', 'neumatico'],
+  manubrio: ['manubrio', 'manillar'],
+  manillar: ['manillar', 'manubrio'],
+}
+
+const expandirSinonimos = (token: string): string[] => SINONIMOS[token] ?? [token]
+
 // Despluraliza una palabra en español conservando acepciones comunes:
 //   "filtros"  → "filtro"   (consonante + s)
 //   "aceites"  → "aceite"   (vocal + s con "es": sólo quita la s)
@@ -63,11 +93,13 @@ export const tokensDistintivos = (texto: string): string[] => {
     .filter((t, i, arr) => arr.indexOf(t) === i)
 }
 
-// Dado un valor (típicamente el nombre), ¿contiene el token o alguna variante plural?
+// Dado un valor (típicamente el nombre), ¿contiene el token, su plural o un sinónimo verificado?
 const nombreContieneToken = (nombreNormalizado: string, token: string): boolean => {
-  if (nombreNormalizado.includes(token)) return true
-  if (nombreNormalizado.includes(token + 's')) return true
-  if (nombreNormalizado.includes(token + 'es')) return true
+  for (const forma of expandirSinonimos(token)) {
+    if (nombreNormalizado.includes(forma)) return true
+    if (nombreNormalizado.includes(forma + 's')) return true
+    if (nombreNormalizado.includes(forma + 'es')) return true
+  }
   return false
 }
 

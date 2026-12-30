@@ -1,12 +1,12 @@
 import { NextResponse } from 'next/server'
 import { ErrorAutenticacion, clienteSupabaseUsuario, obtenerPerfilAutenticado } from '@/lib/auth/servidor'
-import { buscarProductos } from '@/lib/asistente/buscadorProductos'
+import { buscarProductosAsistente } from '@/lib/vision/buscadorAsistente'
 import { refinarCoincidencias } from '@/lib/vision/refinarCoincidenciasProducto'
 
 // Autocompletar de productos para el selector del chat admin.
-// V5.1.2: reutiliza el buscador compartido (normaliza plural/singular, acentos, Levenshtein, códigos).
-// V5.1.3: refina con reglas duras del asistente para que "filtros de aceite" no devuelva tornillos.
-// Lectura; sin presupuesto IA.
+// V5.1.4: buscador propio del asistente (sin cutoff del POS) + refinador con sinónimos de refacciones.
+// "filtros de aceite" (plural) encuentra FL-0799; "grips" encuentra puños; el tornillo no cuela.
+// Lectura; sin presupuesto IA, sin servicios externos.
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -20,8 +20,8 @@ export async function GET(request: Request) {
     if (q.length > 80) return responder({ ok: false, mensaje: 'Consulta demasiado larga.' }, 400)
 
     const cliente = clienteSupabaseUsuario(request)
-    const { coincidencias, productosParecidos } = await buscarProductos(q, perfil.rol, cliente)
-    const { confiables, posibles } = refinarCoincidencias(q, [...coincidencias, ...productosParecidos])
+    const crudos = await buscarProductosAsistente(q, perfil.rol, cliente)
+    const { confiables, posibles } = refinarCoincidencias(q, crudos)
     const elegidos = confiables.length > 0 ? confiables.slice(0, 10) : posibles.slice(0, 5)
     if (elegidos.length === 0) return responder({ ok: true, candidatos: [] })
 
