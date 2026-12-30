@@ -560,6 +560,68 @@ test('SQL: la migración declara pgvector, tabla y RPCs necesarias para búsqued
   assert.match(rollback, /drop table if exists public\.vision_indice_productos/, 'rollback remueve la tabla')
 })
 
+// ---- V5: integración ventas + conocimiento + tareas ----
+
+test('V5 ventas: la IA se ofrece junto al escáner de foto en Venta normal/rápida', () => {
+  const src = readFileSync(new URL('../app/page.tsx', import.meta.url), 'utf8')
+  assert.match(src, /import BotonVisionIA from '@\/components\/escaner\/BotonVisionIA'/, 'BotonVisionIA importado en ventas')
+  // El fragmento junta OCR local + IA; el onElegir llena la búsqueda, el vendedor confirma manualmente.
+  assert.match(src, /botonFotoVenta\s*=\s*<>[\s\S]*BotonEscanerFoto[\s\S]*BotonVisionIA[\s\S]*onElegir=\{setBusquedaVenta\}/, 'BotonVisionIA aparece con BotonEscanerFoto en botonFotoVenta')
+})
+
+test('V5 conocimiento: Vendedor NO puede crear ni borrar entradas', async () => {
+  instalarFetchSimulado({ perfilRol: 'Vendedor' })
+  // @ts-expect-error TS nativo
+  const mod = await import('../app/api/vision/conocimiento/route.ts') as typeof import('../app/api/vision/conocimiento/route')
+  const r1 = await mod.POST(new Request('http://x/api/vision/conocimiento', { method: 'POST', headers: { authorization: 'Bearer token-ok' }, body: JSON.stringify({ producto_id: '11111111-1111-4111-8111-111111111111', titulo: 'x' }) }))
+  assert.equal(r1.status, 403)
+  const r2 = await mod.DELETE(new Request('http://x/api/vision/conocimiento?id=11111111-1111-4111-8111-111111111111', { method: 'DELETE', headers: { authorization: 'Bearer token-ok' } }))
+  assert.equal(r2.status, 403)
+})
+
+test('V5 conocimiento: GET requiere producto_id y lo valida como UUID', async () => {
+  instalarFetchSimulado({ perfilRol: 'Vendedor' })
+  // @ts-expect-error TS nativo
+  const mod = await import('../app/api/vision/conocimiento/route.ts') as typeof import('../app/api/vision/conocimiento/route')
+  const r = await mod.GET(new Request('http://x/api/vision/conocimiento', { headers: { authorization: 'Bearer token-ok' } }))
+  assert.equal(r.status, 400)
+})
+
+test('V5 tareas: solo Admin crea; vendedor recibe 403', async () => {
+  instalarFetchSimulado({ perfilRol: 'Vendedor' })
+  // @ts-expect-error TS nativo
+  const mod = await import('../app/api/vision/tareas/route.ts') as typeof import('../app/api/vision/tareas/route')
+  const r = await mod.POST(new Request('http://x/api/vision/tareas', { method: 'POST', headers: { authorization: 'Bearer token-ok' }, body: JSON.stringify({ responsable_id: '11111111-1111-4111-8111-111111111111', descripcion: 'Acomoda estante A1' }) }))
+  assert.equal(r.status, 403)
+})
+
+test('V5 tareas: PATCH exige id válido y rechaza si falta', async () => {
+  instalarFetchSimulado({ perfilRol: 'Vendedor' })
+  // @ts-expect-error TS nativo
+  const mod = await import('../app/api/vision/tareas/route.ts') as typeof import('../app/api/vision/tareas/route')
+  const r = await mod.PATCH(new Request('http://x/api/vision/tareas', { method: 'PATCH', headers: { authorization: 'Bearer token-ok' }, body: JSON.stringify({ estado: 'en_curso' }) }))
+  assert.equal(r.status, 400)
+})
+
+test('V5 SQL: conocimiento y tareas incluyen RLS y escritura solo service_role', () => {
+  const sql = readFileSync(new URL('../fastlook_ai_v5.sql', import.meta.url), 'utf8')
+  const rb = readFileSync(new URL('../fastlook_ai_v5_rollback.sql', import.meta.url), 'utf8')
+  for (const tabla of ['vision_conocimiento_ventas', 'vision_tareas_empleados']) {
+    assert.match(sql, new RegExp(`create table if not exists public\\.${tabla}`), `tabla ${tabla} declarada`)
+    assert.match(sql, new RegExp(`alter table public\\.${tabla} enable row level security`), `RLS habilitada en ${tabla}`)
+    assert.match(sql, new RegExp(`revoke insert, update, delete on table public\\.${tabla} from authenticated`), `escritura directa del navegador revocada en ${tabla}`)
+    assert.match(rb, new RegExp(`drop table if exists public\\.${tabla}`), `rollback remueve ${tabla}`)
+  }
+  assert.match(sql, /rol = 'Admin'[\s\S]*activo = true/, 'policies verifican rol Admin y activo')
+  assert.match(sql, /contar_tareas_pendientes_propias/, 'RPC de conteo seguro')
+})
+
+test('V5 animaciones: el panel visión tiene keyframes con fallback para prefers-reduced-motion', () => {
+  const css = readFileSync(new URL('../app/globals.css', import.meta.url), 'utf8')
+  assert.match(css, /@keyframes fl-vision-fade-in/, 'keyframe de aparición')
+  assert.match(css, /prefers-reduced-motion:\s*reduce[\s\S]*animation:\s*none/, 'respeta prefers-reduced-motion')
+})
+
 test('comparacion visual: si ningún candidato trae imagen, devuelve la lista intacta sin llamar al modelo', async () => {
   // @ts-expect-error TS nativo
   const comparacionVisual = await import('../lib/vision/comparacionVisual.ts') as typeof import('../lib/vision/comparacionVisual')

@@ -104,6 +104,7 @@ import { construirPayloadProductoAdmin } from '@/utils/productosAdmin'
 import CatalogoProveedores from '@/components/catalogo-proveedores/CatalogoProveedores'
 import ResultadosProveedoresVenta from '@/components/catalogo-proveedores/ResultadosProveedoresVenta'
 import BotonEscanerFoto from '@/components/escaner/BotonEscanerFoto'
+import BotonVisionIA from '@/components/escaner/BotonVisionIA'
 import BandejaCarritosCaja from '@/components/caja/BandejaCarritosCaja'
 import PropuestasPrecio from '@/components/PropuestasPrecio'
 import { enviarCarritoCaja, firmaCarritoCaja, reconstruirCarritoCaja, serializarCarritoCaja, tomarCarritoCaja, type CarritoCajaPendiente, type InfoCatalogoActual } from '@/utils/carritosCaja'
@@ -1845,7 +1846,8 @@ const abrirWhatsAppCliente = (cliente: Cliente) => {
   const procesandoCarritoActivo = procesandoVenta && ventaProcesandoIdRef.current === ventaActiva.id
   // Buscador universal de Generar venta: la foto sólo llena el buscador; el catálogo de proveedores aparece si la venta
   // flexible está activa (sin ella, un artículo externo no se puede cobrar).
-  const botonFotoVenta = <BotonEscanerFoto productos={productosActivos} incluirProveedores={VENTA_FLEXIBLE} onElegir={setBusquedaVenta} />
+  // V5 · Fase 3: la IA llena el buscador con el código/término; el vendedor confirma tocando el resultado (sin auto-carrito).
+  const botonFotoVenta = <><BotonEscanerFoto productos={productosActivos} incluirProveedores={VENTA_FLEXIBLE} onElegir={setBusquedaVenta} /><BotonVisionIA onElegir={setBusquedaVenta} etiqueta="IA" /></>
   const resultadosProveedoresVenta = VENTA_FLEXIBLE ? <ResultadosProveedoresVenta busqueda={busquedaVenta} idsInventario={idsInventarioVenta} deshabilitado={procesandoCarritoActivo} onAgregar={agregarCatalogoAlCarrito} /> : null
 
   const generarMensajeCompra = (proveedor: string, productosProveedor: any[]) => {

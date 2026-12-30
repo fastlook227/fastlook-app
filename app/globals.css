@@ -1596,6 +1596,20 @@ button.fl-costos-eye:focus-visible{outline:3px solid #f1c40f;outline-offset:2px}
    con especificidad suficiente para que ninguna hoja heredada (reset móvil o tema del navegador) deje botones
    invisibles. Se aplica sólo dentro de .fl-vision-panel, así no afecta a otros escáneres. */
 .fl-vision-panel { color-scheme: dark; color: #fff; background: #111; }
+
+/* V5 · animaciones ligeras del panel de visión: aparición suave y cards escalonadas. Respetan prefers-reduced-motion. */
+@keyframes fl-vision-fade-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes fl-vision-pulse { 0%,100% { opacity: 1; } 50% { opacity: .55; } }
+.fl-vision-panel { animation: fl-vision-fade-in .22s ease-out both; }
+.fl-vision-panel .fl-photo-scan-match { animation: fl-vision-fade-in .28s ease-out both; }
+.fl-vision-panel .fl-photo-scan-match:nth-child(2) { animation-delay: .04s; }
+.fl-vision-panel .fl-photo-scan-match:nth-child(3) { animation-delay: .08s; }
+.fl-vision-panel .fl-photo-scan-match:nth-child(4) { animation-delay: .12s; }
+.fl-vision-panel .fl-photo-scan-match:nth-child(5) { animation-delay: .16s; }
+.fl-vision-panel .fl-photo-scan-status.is-warning svg { animation: fl-vision-pulse 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .fl-vision-panel, .fl-vision-panel .fl-photo-scan-match, .fl-vision-panel .fl-photo-scan-status.is-warning svg { animation: none !important; }
+}
 .fl-vision-panel .fl-photo-scan-help { color: #e4e4e4; }
 .fl-vision-panel .fl-photo-scan-help small { color: #b5b5b5; }
 .fl-vision-panel .fl-photo-scan-results h3 { color: var(--fl-red-light); }
