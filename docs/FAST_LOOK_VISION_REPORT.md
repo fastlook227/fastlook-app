@@ -1,6 +1,30 @@
 # FAST LOOK Vision · Reporte
 
-Fecha: 2026-12-29 · rama `main`, **sin commit, sin push, sin despliegue, sin SQL ejecutado en producción**.
+Fecha: 2026-12-29 · rama `feat/fastlook-vision`, **sin commit a main, sin SQL ejecutado en producción, sin cambios en inventario**.
+
+## V3.1 — Correcciones a falsos positivos (29-dic-2026)
+
+Dos casos reales en el teléfono dispararon este cambio:
+
+- **Protectores/cubremanos negro-rojo → focos y barras LED**. El prompt generaba `terminos_busqueda: ["protector","moto","LED"]` y el buscador textual del asistente arrastraba cualquier producto con "moto" o "LED" en nombre/descripción.
+- **Gomas estriadas multicolor → "tapete antideslizante ODYSSEA"**. El OCR leyó una marca en relieve y el matching la tomó como marca confirmada, pisando la geometría real (perfil interior en U, estrías, sin adhesivo).
+
+Causa raíz: **palabras genéricas colaban al buscador** y **no había verificación función↔candidato**. Además, la etiqueta "Identificación confiable" se basaba únicamente en la confianza visual del modelo, sin considerar si el candidato realmente encajaba.
+
+Correcciones aplicadas:
+
+1. **Prompt endurecido** (`lib/vision/identificar.ts`). Observa GEOMETRÍA, PUNTOS DE MONTAJE y FUNCIÓN mecánica antes de leer texto. Texto en relieve, invertido o parcialmente visible → `nombres_comerciales_posibles` (hipótesis) y `es_etiqueta_legible=false`, nunca `marca` confirmada. `terminos_busqueda` prohibe palabras sueltas genéricas (moto, LED, goma, plástico, universal, colores sueltos).
+2. **Stop-words en matching** (`lib/vision/matching.ts`). Antes de pasar al buscador textual, `filtrarTerminos` descarta términos de UNA palabra que sean genéricos. Frases con contexto específico ("goma de estribo") se conservan.
+3. **Verificación de hipótesis**. Función `esCompatibleConHipotesis`: al menos una palabra significativa de `tipo_pieza`/`funcion_probable` debe aparecer en el nombre o categoría del candidato. Los focos no comparten "protector" ni "manubrio" → descartados.
+4. **Marca sólo si es legible**. Si `es_etiqueta_legible=false`, `marca` y `modelo` NO se incorporan al término de búsqueda; la marca queda como hipótesis en la UI. Evita que ODYSSEA en relieve traiga el tapete.
+5. **Dos confianzas separadas** en la API y la UI: `nivel_incertidumbre` (confianza visual del modelo sobre QUÉ pieza es) y `confianza_match: 'alta'|'media'|'baja'` por candidato (qué tan bien encaja). La etiqueta "Identificación confiable" sólo aparece cuando ambas son altas. Cualquier otro caso muestra "parcial · verifica" o "incierta".
+6. **OCR tentativo**. Cuando `es_etiqueta_legible=false`, la UI muestra la marca bajo "Nombres posibles" (hipótesis), no bajo "Lectura de etiqueta".
+7. **Diagnóstico visual seguro** en la respuesta del route (`diagnostico_visual`): `{solicitado, candidatos_total, candidatos_con_imagen, imagenes_comparadas, resultado, motivo}`. Nunca expone `OPENAI_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY` ni ningún token.
+8. **Recuperación alternativa cuando no hay texto**: si los términos filtrados y la marca legible quedan vacíos, el matching devuelve 0 candidatos con aviso explícito (`"No encontramos una coincidencia confiable..."`). Objetivo 10 cumplido: **cero candidatos es una respuesta válida**. No enviamos todo el inventario al modelo; una estrategia por embeddings visuales queda **documentada como mejora futura**, no cableada.
+9. **Tests de regresión** (`tests/vision-identificar.test.ts`): protector vs iluminación, goma de estribo vs tapete, marca en relieve ignorada, confianza_match de códigos exactos, 0 candidatos legítimos, forma del diagnóstico visual, prompt pide geometría/montaje/función. 28/28 verde. Build limpio (`npm run build`).
+
+Lo que **no** cambió: presupuesto persistente en Supabase, RLS, permisos, rate-limit, modelos permitidos, cómo se registra el consumo.
+
 
 ## Qué funciona realmente hoy
 

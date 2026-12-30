@@ -7,7 +7,8 @@ import { detenerMediaStream } from '@/utils/codigoBarras'
 
 interface ProductoCandidato { id: string; nombre: string; codigo: string; precio: number; existencia: number; ubicacion: string; proveedor: string; categoria: string; imagen_url?: string | null }
 type TipoCoincidencia = 'codigo_barras_exacto' | 'codigo_interno_exacto' | 'ambiguo' | 'textual' | 'parecido' | 'visual'
-interface ResultadoCandidato { producto: ProductoCandidato; puntaje: number; motivoCoincidencia: string; tipo: TipoCoincidencia; codigo_detonante: string | null; ambiguedad: boolean; comentario_visual?: string | null }
+type ConfianzaMatch = 'alta' | 'media' | 'baja'
+interface ResultadoCandidato { producto: ProductoCandidato; puntaje: number; motivoCoincidencia: string; tipo: TipoCoincidencia; codigo_detonante: string | null; ambiguedad: boolean; comentario_visual?: string | null; confianza_match: ConfianzaMatch }
 interface Observacion {
   tipo_pieza: string | null; funcion_probable: string | null; nombres_comerciales_posibles: string[]
   material: string | null; color_principal: string | null; color_secundario: string | null
@@ -17,7 +18,8 @@ interface Observacion {
   terminos_busqueda: string[]; descripcion: string; pistas: string[]
   nivel_incertidumbre: 'baja' | 'media' | 'alta'
 }
-interface RespuestaVision { ok: true; observacion: Observacion; candidatos: ResultadoCandidato[]; ambiguo: boolean; modelo: string; latencia_ms: number; aviso: string | null; comparacion_visual_ejecutada?: boolean; presupuesto: { gasto_usd: number; tope_usd: number; llamadas_hora: number; limite_hora: number } }
+interface DiagnosticoVisual { solicitado: boolean; candidatos_total: number; candidatos_con_imagen: number; imagenes_comparadas: number; resultado: 'ejecutada' | 'omitida_sin_fotos' | 'omitida_presupuesto' | 'omitida_no_solicitada' | 'error'; motivo: string | null }
+interface RespuestaVision { ok: true; observacion: Observacion; candidatos: ResultadoCandidato[]; ambiguo: boolean; modelo: string; latencia_ms: number; aviso: string | null; comparacion_visual_ejecutada?: boolean; diagnostico_visual?: DiagnosticoVisual; presupuesto: { gasto_usd: number; tope_usd: number; llamadas_hora: number; limite_hora: number } }
 type Estado = { fase: 'inicio' } | { fase: 'camara' } | { fase: 'procesando'; etapa: string } | { fase: 'resultados'; datos: RespuestaVision } | { fase: 'error'; mensaje: string }
 
 const mensajeCamara = (error: unknown) => {
@@ -31,10 +33,19 @@ const mensajeCamara = (error: unknown) => {
 const describir = (o: Observacion): string => [o.tipo_pieza, o.marca, o.modelo, o.referencia || o.codigo_impreso, o.medidas, o.lado && `lado ${o.lado}`, o.conectores, o.numero_pines ? `${o.numero_pines} pines` : null]
   .filter(Boolean).join(' · ') || o.descripcion
 
-const ETIQUETA_INCERTIDUMBRE: Record<Observacion['nivel_incertidumbre'], string> = {
-  baja: 'Identificación confiable',
-  media: 'Identificación parcial · verifica',
-  alta: 'Identificación incierta · requiere confirmación visual',
+// Dos confianzas separadas: la visual (qué pieza cree la IA que es) y la de match (qué tan bien encaja el candidato).
+// "Identificación confiable" sólo si AMBAS son altas; cualquier ambigüedad baja el mensaje a "verifica".
+function etiquetaConfianza(datos: RespuestaVision): string {
+  const visual = datos.observacion.nivel_incertidumbre
+  const mejorMatch = datos.candidatos[0]?.confianza_match
+  if (visual === 'alta') return 'Identificación incierta · requiere confirmación visual'
+  if (visual === 'baja' && mejorMatch === 'alta') return 'Identificación confiable'
+  if (visual === 'baja' && !mejorMatch) return 'Visualmente claro · sin coincidencia interna firme'
+  return 'Identificación parcial · verifica'
+}
+
+const ETIQUETA_CONFIANZA_MATCH: Record<ConfianzaMatch, string> = {
+  alta: 'Coincidencia firme', media: 'Coincidencia probable · verifica', baja: 'Coincidencia débil · verifica',
 }
 
 /** Identificación con IA multimodal (OpenAI). Comprime en el dispositivo, llama a /api/vision/identificar y entrega la clave
@@ -148,7 +159,7 @@ export default function BotonVisionIA({ onElegir, etiqueta = 'IA' }: { onElegir:
         </>}
 
         {estado.fase === 'resultados' && <div className="fl-photo-scan-results">
-          <p className="fl-photo-scan-status is-warning" role="status"><AlertTriangle />{ETIQUETA_INCERTIDUMBRE[estado.datos.observacion.nivel_incertidumbre]}</p>
+          <p className="fl-photo-scan-status is-warning" role="status"><AlertTriangle />{etiquetaConfianza(estado.datos)}</p>
           {estado.datos.aviso && <p className="fl-photo-scan-status is-warning" role="status"><AlertTriangle />{estado.datos.aviso}</p>}
 
           <h3>Hipótesis de identidad</h3>
@@ -191,7 +202,7 @@ export default function BotonVisionIA({ onElegir, etiqueta = 'IA' }: { onElegir:
                 : c.tipo === 'textual' ? 'Coincidencia textual · verifica'
                 : 'Parecido · verifica'
               return <li key={c.producto.id}><button type="button" className={`fl-photo-scan-match is-${claseUi}`} onClick={() => elegir(c.producto.codigo || c.producto.nombre)}>
-                <span>{exacto ? <><CheckCircle2 size={15} />{etiqueta}</> : <><AlertTriangle size={15} />{etiqueta}</>}</span>
+                <span>{exacto ? <><CheckCircle2 size={15} />{etiqueta}</> : <><AlertTriangle size={15} />{etiqueta}</>} · {ETIQUETA_CONFIANZA_MATCH[c.confianza_match]}</span>
                 <strong>{c.producto.nombre}</strong>
                 <small>Código {c.producto.codigo} · {c.motivoCoincidencia}{c.comentario_visual ? ` — ${c.comentario_visual}` : ''}</small>
               </button></li>

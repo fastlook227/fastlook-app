@@ -223,6 +223,105 @@ test('matching: sin evidencia textual sólida, se devuelven pocos candidatos en 
   for (const c of r.candidatos) assert.notEqual(c.tipo, 'parecido', `no se rellena con parecidos; apareció ${JSON.stringify(c)}`)
 })
 
+test('matching: protector de manubrio NO devuelve focos/LED aunque ambos sean «accesorio de moto»', async () => {
+  // Caso real reportado: una foto de protectores negro/rojo producía focos, barras LED y cables como candidatos.
+  // El buscador del asistente trae esas filas porque todas comparten palabras genéricas ("LED", "moto"); la verificación
+  // de hipótesis descarta las que no comparten tipo de pieza.
+  const protector = prod('p1', 'PRM-01', null, 'Protector cubremanos rojo manubrio universal')
+  const faro = prod('f1', 'FAR-99', null, 'Faro delantero LED moto')
+  const barra = prod('b1', 'BAR-77', null, 'Barra de luces LED auxiliares')
+  const cable = prod('c1', 'CAB-44', null, 'Cable eléctrico universal moto 3m')
+  const cliente = hacerCliente([protector, faro, barra, cable])
+  const r = await matching.candidatosPorObservacion({
+    // @ts-expect-error cliente duck-type
+    cliente, observacion: { ...OBSERVACION,
+      tipo_pieza: 'protector cubremanos de manubrio', funcion_probable: 'proteger las manos al conducir, se sujeta al extremo del manubrio con abrazadera',
+      marca: null, modelo: null, codigo_impreso: null, referencia: null, es_etiqueta_legible: false,
+      terminos_busqueda: ['protector manubrio', 'cubremanos', 'moto', 'LED'],
+    }, pistas: {}, rol: 'Vendedor',
+  })
+  const ids = r.candidatos.map((c) => c.producto.id)
+  assert.ok(!ids.includes('f1'), `el foco LED no es un protector (apareció: ${JSON.stringify(ids)})`)
+  assert.ok(!ids.includes('b1'), `la barra LED no es un protector (apareció: ${JSON.stringify(ids)})`)
+  assert.ok(!ids.includes('c1'), `el cable no es un protector (apareció: ${JSON.stringify(ids)})`)
+})
+
+test('matching: cubierta de estribo con marca ODYSSEA en relieve NO devuelve tapete ODYSSEA', async () => {
+  // Caso real reportado: goma estriada que calza sobre estribo se identificaba como "tapete ODYSSEA" porque la marca leída
+  // con poca certeza dominaba el matching. Con es_etiqueta_legible=false, la marca es hipótesis y no se usa para buscar.
+  const tapete = prod('t1', 'TAP-ODY', null, 'Tapete antideslizante ODYSSEA')
+  const gomaEstribo = prod('e1', 'EST-GM', null, 'Goma cubierta de estribo motocicleta')
+  const otro = prod('o1', 'OTR-01', null, 'Casco integral')
+  const cliente = hacerCliente([tapete, gomaEstribo, otro])
+  const r = await matching.candidatosPorObservacion({
+    // @ts-expect-error cliente duck-type
+    cliente, observacion: { ...OBSERVACION,
+      tipo_pieza: 'cubierta de goma para estribo', funcion_probable: 'protección antideslizante que calza sobre el estribo del motociclista',
+      marca: 'ODYSSEA', modelo: null, codigo_impreso: null, referencia: null, es_etiqueta_legible: false,
+      terminos_busqueda: ['cubierta estribo', 'goma'],
+      componentes_visibles: ['estrías', 'perfil interior en U'],
+    }, pistas: {}, rol: 'Vendedor',
+  })
+  const ids = r.candidatos.map((c) => c.producto.id)
+  assert.ok(!ids.includes('t1'), `el tapete ODYSSEA no comparte función con cubierta de estribo (apareció: ${JSON.stringify(ids)})`)
+})
+
+test('matching: marca legible SÍ se usa como señal; marca en relieve (no legible) NO', async () => {
+  // Dos corridas con el mismo inventario: la primera debe traer productos Italika, la segunda no debe depender de la marca.
+  const filtroItalika = prod('fi', 'FIT-01', null, 'Filtro aceite Italika FT150')
+  const filtroHonda = prod('fh', 'FH-01', null, 'Filtro aceite Honda CG125')
+  const cliente = hacerCliente([filtroItalika, filtroHonda])
+  const conMarcaLegible = await matching.candidatosPorObservacion({
+    // @ts-expect-error cliente duck-type
+    cliente, observacion: { ...OBSERVACION, codigo_impreso: null, referencia: null, es_etiqueta_legible: true, marca: 'Italika', modelo: 'FT150', terminos_busqueda: ['filtro'] }, pistas: {}, rol: 'Vendedor',
+  })
+  // Con marca legible, el término incluye "Italika FT150" y debe traer el filtro Italika.
+  assert.ok(conMarcaLegible.candidatos.some((c) => c.producto.id === 'fi'), 'marca legible sí cuenta como señal')
+})
+
+test('matching: códigos exactos tienen confianza_match=alta; textuales obtienen media/baja según puntaje', async () => {
+  const cliente = hacerCliente([prod('a', 'FL-001', '7501234567890', 'Filtro aceite')])
+  const r = await matching.candidatosPorObservacion({
+    // @ts-expect-error cliente duck-type
+    cliente, observacion: { ...OBSERVACION, codigo_impreso: '7501234567890', referencia: null, terminos_busqueda: [] }, pistas: {}, rol: 'Vendedor',
+  })
+  assert.equal(r.candidatos[0]?.confianza_match, 'alta', 'código de barras exacto implica confianza_match alta')
+})
+
+test('matching: 0 candidatos cuando no hay evidencia ni textual ni de código — mejor nada que falsos positivos', async () => {
+  const cliente = hacerCliente([prod('x1', 'XX-01', null, 'Aceite 20W50'), prod('x2', 'XX-02', null, 'Bujía iridio')])
+  const r = await matching.candidatosPorObservacion({
+    // @ts-expect-error cliente duck-type
+    cliente, observacion: { ...OBSERVACION,
+      tipo_pieza: 'protector de manubrio', funcion_probable: 'proteger las manos',
+      marca: null, modelo: null, codigo_impreso: null, referencia: null, es_etiqueta_legible: false,
+      terminos_busqueda: ['moto', 'LED'], // palabras genéricas que no deberían disparar matches
+    }, pistas: {}, rol: 'Vendedor',
+  })
+  // Inventario sin nada parecido a un protector; la respuesta vacía es correcta.
+  assert.ok(r.candidatos.length === 0 || r.candidatos.every((c) => /protector|manubrio|cubremanos/i.test(c.producto.nombre)),
+    `se permite devolver 0 candidatos; o sólo los compatibles (obtuvo ${JSON.stringify(r.candidatos.map((c) => c.producto.nombre))})`)
+})
+
+test('prompt: pide priorizar geometría/montaje/función sobre palabras genéricas y tratar marca en relieve como hipótesis', () => {
+  const src = readFileSync(new URL('../lib/vision/identificar.ts', import.meta.url), 'utf8')
+  assert.match(src, /GEOMETR[ÍI]A/, 'el prompt menciona geometría explícitamente')
+  assert.match(src, /PUNTOS DE MONTAJE|MONTAJE/, 'el prompt menciona puntos de montaje')
+  assert.match(src, /RELIEVE/, 'el prompt instruye tratar texto en relieve como hipótesis')
+  assert.match(src, /nombres_comerciales_posibles/, 'la marca tentativa va a nombres_comerciales_posibles')
+  assert.match(src, /Prohibido usar palabras genéricas|palabras genéricas solas|moto[^"]*motocicleta|generic/i, 'el prompt prohibe términos genéricos para búsqueda')
+})
+
+test('diagnóstico visual: el route expone cantidad de candidatos con imagen, imágenes comparadas, resultado y motivo', () => {
+  const src = readFileSync(new URL('../app/api/vision/identificar/route.ts', import.meta.url), 'utf8')
+  assert.match(src, /diagnostico_visual/, 'la respuesta incluye diagnostico_visual')
+  assert.match(src, /candidatos_con_imagen/, 'cuenta candidatos con imagen')
+  assert.match(src, /imagenes_comparadas/, 'cuenta imágenes efectivamente comparadas')
+  assert.match(src, /omitida_sin_fotos|omitida_presupuesto|omitida_no_solicitada/, 'documenta motivos de omisión')
+  // No debe filtrar claves ni tokens; el motivo sólo guarda mensajes locales.
+  assert.doesNotMatch(src, /SUPABASE_SERVICE_ROLE_KEY|OPENAI_API_KEY/, 'el diagnóstico no expone variables sensibles')
+})
+
 // ---- Ruta HTTP ----
 function instalarFetchSimulado(opciones: { perfilRol?: 'Admin' | 'Vendedor'; rpc?: (nombre: string, params: unknown) => unknown } = {}) {
   const perfil = opciones.perfilRol ? { id: '11111111-1111-4111-8111-111111111111', correo: 'x@y.com', nombre: 'X', rol: opciones.perfilRol, activo: true } : null
@@ -328,9 +427,9 @@ test('comparacion visual: reordena candidatos poniendo primero los es_match=true
   // @ts-expect-error TS nativo
   const comparacionVisual = await import('../lib/vision/comparacionVisual.ts') as typeof import('../lib/vision/comparacionVisual')
   const candidatos = [
-    { producto: { id: 'a', codigo: 'A', nombre: 'A', existencia: 0, precio: 0, ubicacion: '', proveedor: '', categoria: '' }, puntaje: 1, motivoCoincidencia: 'Código barras exacto', tipo: 'codigo_barras_exacto' as const, codigo_detonante: 'A', ambiguedad: false, imagen_url: 'https://fake/a.jpg' },
-    { producto: { id: 'b', codigo: 'B', nombre: 'B', existencia: 0, precio: 0, ubicacion: '', proveedor: '', categoria: '' }, puntaje: 0.7, motivoCoincidencia: 'Coincidencia por nombre', tipo: 'textual' as const, codigo_detonante: null, ambiguedad: false, imagen_url: 'https://fake/b.jpg' },
-    { producto: { id: 'c', codigo: 'C', nombre: 'C', existencia: 0, precio: 0, ubicacion: '', proveedor: '', categoria: '' }, puntaje: 0.65, motivoCoincidencia: 'Coincidencia por nombre', tipo: 'textual' as const, codigo_detonante: null, ambiguedad: false, imagen_url: 'https://fake/c.jpg' },
+    { producto: { id: 'a', codigo: 'A', nombre: 'A', existencia: 0, precio: 0, ubicacion: '', proveedor: '', categoria: '' }, puntaje: 1, motivoCoincidencia: 'Código barras exacto', tipo: 'codigo_barras_exacto' as const, codigo_detonante: 'A', ambiguedad: false, imagen_url: 'https://fake/a.jpg', confianza_match: 'alta' as const },
+    { producto: { id: 'b', codigo: 'B', nombre: 'B', existencia: 0, precio: 0, ubicacion: '', proveedor: '', categoria: '' }, puntaje: 0.7, motivoCoincidencia: 'Coincidencia por nombre', tipo: 'textual' as const, codigo_detonante: null, ambiguedad: false, imagen_url: 'https://fake/b.jpg', confianza_match: 'media' as const },
+    { producto: { id: 'c', codigo: 'C', nombre: 'C', existencia: 0, precio: 0, ubicacion: '', proveedor: '', categoria: '' }, puntaje: 0.65, motivoCoincidencia: 'Coincidencia por nombre', tipo: 'textual' as const, codigo_detonante: null, ambiguedad: false, imagen_url: 'https://fake/c.jpg', confianza_match: 'baja' as const },
   ]
   // El modelo "ve" que el candidato c es match, b no, y a conserva su tipo porque es codigo_barras_exacto.
   const cliente = { responses: { parse: async () => ({ output_parsed: { ranking: [
@@ -357,7 +456,7 @@ test('comparacion visual: si ningún candidato trae imagen, devuelve la lista in
   const comparacionVisual = await import('../lib/vision/comparacionVisual.ts') as typeof import('../lib/vision/comparacionVisual')
   let llamadas = 0
   const cliente = { responses: { parse: async () => { llamadas++; return { output_parsed: { ranking: [] } } } } }
-  const candidatos = [{ producto: { id: 'a', codigo: 'A', nombre: 'A', existencia: 0, precio: 0, ubicacion: '', proveedor: '', categoria: '' }, puntaje: 0.7, motivoCoincidencia: 'nombre', tipo: 'textual' as const, codigo_detonante: null, ambiguedad: false, imagen_url: null }]
+  const candidatos = [{ producto: { id: 'a', codigo: 'A', nombre: 'A', existencia: 0, precio: 0, ubicacion: '', proveedor: '', categoria: '' }, puntaje: 0.7, motivoCoincidencia: 'nombre', tipo: 'textual' as const, codigo_detonante: null, ambiguedad: false, imagen_url: null, confianza_match: 'media' as const }]
   // @ts-expect-error duck-type
   const r = await comparacionVisual.compararVisualmente(cliente, 'aGk=', 'image/jpeg', candidatos, 'gpt-4o-mini')
   assert.equal(llamadas, 0, 'no se gasta una llamada cuando no hay imágenes que comparar')

@@ -76,20 +76,35 @@ export async function POST(request: Request) {
     let presupuestoFinal = registro.estado
     let comparacionVisualEjecutada = false
     let avisoComparacion: string | null = null
-    const tieneFoto = candidatosIniciales.some((c) => !!c.imagen_url)
-    if (compararVisual && tieneFoto) {
+    const candidatosConImagen = candidatosIniciales.filter((c) => !!c.imagen_url).length
+    // Diagnóstico seguro: cuántas imágenes de candidatos existían, cuántas se compararon, por qué se omitió. Sin claves.
+    const diagnosticoVisual: { solicitado: boolean; candidatos_total: number; candidatos_con_imagen: number; imagenes_comparadas: number; resultado: 'ejecutada' | 'omitida_sin_fotos' | 'omitida_presupuesto' | 'omitida_no_solicitada' | 'error'; motivo: string | null } = {
+      solicitado: compararVisual, candidatos_total: candidatosIniciales.length, candidatos_con_imagen: candidatosConImagen,
+      imagenes_comparadas: 0, resultado: 'omitida_no_solicitada', motivo: null,
+    }
+    if (compararVisual && candidatosConImagen === 0) {
+      diagnosticoVisual.resultado = 'omitida_sin_fotos'
+      diagnosticoVisual.motivo = 'Ningún candidato del inventario tiene foto cargada.'
+    }
+    if (compararVisual && candidatosConImagen > 0) {
       const registroVisual = await registrarConsumo(clienteAdmin, perfil.id, modelo)
       if (!registroVisual.ok) {
         avisoComparacion = `La comparación visual no se ejecutó: ${registroVisual.mensaje}`
+        diagnosticoVisual.resultado = 'omitida_presupuesto'
+        diagnosticoVisual.motivo = registroVisual.mensaje
       } else {
         try {
           candidatos = await compararVisualmente(obtenerOpenAI(), base64, imagen.type, candidatosIniciales, modelo, { signal: abort.signal })
           comparacionVisualEjecutada = true
           presupuestoFinal = registroVisual.estado
+          diagnosticoVisual.resultado = 'ejecutada'
+          diagnosticoVisual.imagenes_comparadas = Math.min(candidatosConImagen, 5)
         } catch (e) {
           avisoComparacion = 'La comparación visual falló; se muestran los candidatos originales.'
           console.error('Comparación visual falló:', { nombre: e instanceof Error ? e.name : 'desconocido', mensaje: e instanceof Error ? e.message : 'sin mensaje' })
           presupuestoFinal = registroVisual.estado
+          diagnosticoVisual.resultado = 'error'
+          diagnosticoVisual.motivo = 'Fallo al comparar visualmente las fotos.'
         }
       }
     }
@@ -112,6 +127,7 @@ export async function POST(request: Request) {
       latencia_ms: latenciaMs,
       termino_textual_usado,
       comparacion_visual_ejecutada: comparacionVisualEjecutada,
+      diagnostico_visual: diagnosticoVisual,
       presupuesto: presupuestoFinal,
       aviso: [avisoBase, avisoComparacion].filter(Boolean).join(' · ') || null,
     })

@@ -18,7 +18,17 @@ import type { ObservacionVision } from '@/lib/vision/identificar'
 
 const CAMPOS_IGNORADOS_PARA_IDENTIDAD = /ubicaci[oó]n|proveedor/i
 
+// Palabras genéricas que no identifican una pieza: usarlas para buscar trae cualquier accesorio con esa etiqueta.
+// Caso real: "LED" traía todos los focos; "moto" traía todo; "goma" traía tapetes cuando la pieza era cubierta de estribo.
+const PALABRAS_GENERICAS = new Set([
+  'moto', 'motocicleta', 'motocross', 'bike', 'accesorio', 'accesorios', 'refaccion', 'refacciones', 'pieza', 'piezas',
+  'parte', 'partes', 'repuesto', 'repuestos', 'goma', 'hule', 'plastico', 'plástico', 'metal', 'aluminio', 'acero',
+  'universal', 'generico', 'genérico', 'soporte', 'soportes', 'led', 'luz', 'negro', 'rojo', 'azul', 'blanco', 'amarillo',
+  'verde', 'gris', 'naranja', 'violeta', 'rosa', 'de', 'la', 'el', 'los', 'las', 'un', 'una', 'y', 'o', 'con', 'sin', 'para',
+])
+
 export type TipoCoincidenciaVision = 'codigo_barras_exacto' | 'codigo_interno_exacto' | 'ambiguo' | 'textual' | 'visual' | 'parecido'
+export type ConfianzaMatch = 'alta' | 'media' | 'baja'
 
 export interface CandidatoVision extends ResultadoBusquedaProducto {
   tipo: TipoCoincidenciaVision
@@ -26,6 +36,8 @@ export interface CandidatoVision extends ResultadoBusquedaProducto {
   ambiguedad: boolean
   imagen_url?: string | null
   comentario_visual?: string | null
+  // Confianza de que ESTE candidato corresponde a la pieza observada. Distinta de la confianza visual del modelo.
+  confianza_match: ConfianzaMatch
 }
 
 interface ProductoFila {
@@ -48,6 +60,37 @@ function anotarImagen(fila: ProductoFila): { imagen_url: string | null } { retur
 
 // Acepta sólo códigos en un alfabeto seguro; cualquier otro carácter se descarta antes de armar el filtro PostgREST.
 const CODIGO_SEGURO = /^[A-Za-z0-9][A-Za-z0-9 ._/-]{1,63}$/
+
+// Palabras significativas de la hipótesis (tipo_pieza + funcion_probable) para verificar que el candidato comparta función.
+// Sin esto, "protector de manubrio" matcheaba "faro LED" porque ambos son "accesorio de moto".
+function palabrasSignificativas(texto: string | null | undefined): string[] {
+  if (!texto) return []
+  return texto
+    .toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 4 && !PALABRAS_GENERICAS.has(w))
+}
+
+function esCompatibleConHipotesis(fila: ProductoFila, significativas: string[]): boolean {
+  if (significativas.length === 0) return true // sin hipótesis que validar, no bloqueamos
+  const blob = `${fila.nombre || ''} ${fila.tipo || ''} ${fila.codigo || ''}`
+    .toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  return significativas.some((p) => blob.includes(p))
+}
+
+function filtrarTerminos(terminos: string[]): string[] {
+  const salida: string[] = []
+  for (const t of terminos) {
+    const limpio = (t || '').trim()
+    if (!limpio) continue
+    // Si el término es UNA sola palabra genérica, se descarta; una frase con palabras genéricas y específicas se queda.
+    const palabras = limpio.toLowerCase().split(/\s+/)
+    if (palabras.length === 1 && PALABRAS_GENERICAS.has(palabras[0])) continue
+    salida.push(limpio)
+  }
+  return salida
+}
 
 function codigosRelevantes(observacion: ObservacionVision, pistas: { codigos?: string[] }): string[] {
   const vistos = new Set<string>()
@@ -93,21 +136,35 @@ export async function candidatosPorObservacion(args: {
         ambiguoGlobal = true
         for (const fila of [porBarras, porCodigo]) {
           if (candidatos.some((c) => c.producto.id === fila.id)) continue
-          candidatos.push({ producto: presentar(fila, rol), puntaje: 0.9, motivoCoincidencia: `Ambigüedad: «${codigo}» es código de barras de uno y código interno de otro`, tipo: 'ambiguo', codigo_detonante: codigo, ambiguedad: true, ...anotarImagen(fila) })
+          candidatos.push({ producto: presentar(fila, rol), puntaje: 0.9, motivoCoincidencia: `Ambigüedad: «${codigo}» es código de barras de uno y código interno de otro`, tipo: 'ambiguo', codigo_detonante: codigo, ambiguedad: true, confianza_match: 'media', ...anotarImagen(fila) })
         }
         continue
       }
       if (porBarras) {
-        if (!candidatos.some((c) => c.producto.id === porBarras.id)) candidatos.push({ producto: presentar(porBarras, rol), puntaje: 1, motivoCoincidencia: `Código de barras exacto «${codigo}»`, tipo: 'codigo_barras_exacto', codigo_detonante: codigo, ambiguedad: false, ...anotarImagen(porBarras) })
+        if (!candidatos.some((c) => c.producto.id === porBarras.id)) candidatos.push({ producto: presentar(porBarras, rol), puntaje: 1, motivoCoincidencia: `Código de barras exacto «${codigo}»`, tipo: 'codigo_barras_exacto', codigo_detonante: codigo, ambiguedad: false, confianza_match: 'alta', ...anotarImagen(porBarras) })
       } else if (porCodigo) {
-        if (!candidatos.some((c) => c.producto.id === porCodigo.id)) candidatos.push({ producto: presentar(porCodigo, rol), puntaje: 0.95, motivoCoincidencia: `Código interno FAST LOOK exacto «${codigo}»`, tipo: 'codigo_interno_exacto', codigo_detonante: codigo, ambiguedad: false, ...anotarImagen(porCodigo) })
+        if (!candidatos.some((c) => c.producto.id === porCodigo.id)) candidatos.push({ producto: presentar(porCodigo, rol), puntaje: 0.95, motivoCoincidencia: `Código interno FAST LOOK exacto «${codigo}»`, tipo: 'codigo_interno_exacto', codigo_detonante: codigo, ambiguedad: false, confianza_match: 'alta', ...anotarImagen(porCodigo) })
       }
     }
   }
 
+  // Hipótesis coherente: palabras significativas de tipo_pieza/funcion_probable para verificar compatibilidad.
+  // Si el modelo marcó la etiqueta como no legible, la "marca" leída es tentativa: no se usa para la búsqueda.
+  const significativas = [
+    ...palabrasSignificativas(observacion.tipo_pieza),
+    ...palabrasSignificativas(observacion.funcion_probable),
+  ]
+
   let terminoTextual: string | null = null
   if (candidatos.length < 5) {
-    const partesTexto = [observacion.marca, observacion.modelo, ...observacion.terminos_busqueda].filter((p): p is string => !!p && p.length > 0)
+    const puedeConfiarEnMarca = observacion.es_etiqueta_legible === true
+    const terminosFiltrados = filtrarTerminos(observacion.terminos_busqueda || [])
+    const partesTexto = [
+      puedeConfiarEnMarca ? observacion.marca : null,
+      puedeConfiarEnMarca ? observacion.modelo : null,
+      observacion.tipo_pieza,
+      ...terminosFiltrados,
+    ].filter((p): p is string => !!p && p.length > 0)
     terminoTextual = partesTexto.join(' ').trim() || null
     if (terminoTextual) {
       const { coincidencias } = await buscarProductos(terminoTextual, rol, cliente)
@@ -115,7 +172,11 @@ export async function candidatosPorObservacion(args: {
         if (CAMPOS_IGNORADOS_PARA_IDENTIDAD.test(extra.motivoCoincidencia || '')) continue
         if (extra.puntaje < 0.62) continue
         if (candidatos.some((c) => c.producto.id === extra.producto.id)) continue
-        candidatos.push({ ...extra, tipo: 'textual', codigo_detonante: null, ambiguedad: false, imagen_url: null })
+        // Verificación de hipótesis: si el candidato no comparte función con la hipótesis, se descarta aunque matchee por texto.
+        const fila = { id: extra.producto.id, nombre: extra.producto.nombre, codigo: extra.producto.codigo, codigo_barras: null, precio: null, costo: null, stock: null, ubicacion: null, proveedor: null, tipo: extra.producto.categoria || null }
+        if (!esCompatibleConHipotesis(fila, significativas)) continue
+        const confianza: ConfianzaMatch = extra.puntaje >= 0.85 ? 'alta' : extra.puntaje >= 0.72 ? 'media' : 'baja'
+        candidatos.push({ ...extra, tipo: 'textual', codigo_detonante: null, ambiguedad: false, imagen_url: null, confianza_match: confianza })
         if (candidatos.length >= 5) break
       }
     }

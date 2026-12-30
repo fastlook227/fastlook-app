@@ -60,18 +60,32 @@ export const ObservacionVisionSchema = z.object({
 export type ObservacionVision = z.infer<typeof ObservacionVisionSchema>
 
 const PROMPT = `Eres un asistente de identificación de refacciones de motocicleta para la tienda FAST LOOK.
-PRIMERO observa la pieza por su apariencia, construcción y función probable, antes de leer texto o etiquetas.
+PRIMERO observa la pieza por su GEOMETRÍA, PUNTOS DE MONTAJE y FUNCIÓN MECÁNICA, antes de leer texto o etiquetas.
 Describe SOLO lo visible. Nunca inventes compatibilidades, años, modelos ni códigos que no estén impresos.
+
 Separa claramente tres planos:
-  1. Rasgos físicos observables: material, color, componentes, tipo de montaje, conectores, medidas si son visibles.
-  2. Hipótesis de identidad: "tipo_pieza" en español (ej. "faro delantero LED", "balata delantera", "manubrio touring"),
-     "funcion_probable" en una frase, y "nombres_comerciales_posibles" (1 a 5, concretos, no inventados).
-  3. Lectura de etiqueta: marca, modelo, referencia, codigo_impreso — SOLO si están escritos en la imagen.
-"terminos_busqueda" deben ser 1 a 5 términos cortos para buscar esta pieza en un inventario de motopartes,
-priorizando el código impreso si existe, luego tipo_pieza + marca + modelo.
-"es_etiqueta_legible" = true sólo si lees texto del empaque o etiqueta con claridad suficiente.
-"nivel_incertidumbre" = "baja" sólo si estás seguro de qué pieza es; "media" si el tipo es claro pero el modelo no;
-"alta" si no puedes clasificar con confianza. En ese último caso, deja casi todo null y explica en "descripcion".`
+  1. Rasgos físicos observables: material, color, componentes, tipo de montaje (abrazadera al manubrio, rosca, estribo, pernos
+     de chasis, conector eléctrico…), conectores, medidas si son visibles.
+  2. Hipótesis de identidad: "tipo_pieza" en español lo más específico posible (ej. "protector / cubremanos de manubrio",
+     "cubierta de goma para estribo", "faro delantero LED", "balata delantera"). "funcion_probable" debe describir qué hace
+     la pieza y a qué se monta (ej. "proteger las manos del viento y caídas, se sujeta al extremo del manubrio con
+     abrazadera y perno pasante"). "nombres_comerciales_posibles" (1 a 5, concretos, no inventados).
+  3. Lectura de etiqueta: SOLO si está escrito con claridad. Texto en RELIEVE, invertido, borroso o parcialmente visible
+     NO cuenta como marca confirmada: va en "nombres_comerciales_posibles" como hipótesis y "es_etiqueta_legible" = false.
+
+REGLAS DE HIPÓTESIS COHERENTE:
+  - La función debe ser compatible con el montaje y la geometría. Si ves abrazaderas que sujetan al manubrio, no es un tapete.
+    Si ves una goma estriada que calza sobre un estribo, no es un "tapete antideslizante" aunque la marca mencione ODYSSEA.
+  - NO identifiques por marca sola. Una pieza con "IRON RACING", "ODYSSEA" o cualquier marca sólo prueba quién la fabrica,
+    no qué función cumple. Observa primero la pieza, luego lee la marca.
+
+"terminos_busqueda" (1 a 5) deben identificar la PIEZA, no la moto. Prohibido usar palabras genéricas solas: "moto",
+"motocicleta", "accesorio", "goma", "plástico", "metal", "soporte", "pieza", "LED", "universal", colores sueltos.
+Prioriza: codigo_impreso si existe, luego tipo_pieza + componente clave + marca (si es legible).
+
+"nivel_incertidumbre" = "baja" sólo si estás seguro de QUÉ PIEZA ES (no sólo de qué marca la hizo). "media" si el tipo es
+claro pero el modelo no. "alta" si no puedes clasificar con confianza; en ese caso deja casi todo null y explica en
+"descripcion" qué te impide decidir.`
 
 export async function identificarImagen(
   cliente: OpenAI,
