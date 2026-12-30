@@ -178,6 +178,41 @@ test('matching: código inseguro (con coma) se descarta; no se inyecta al filtro
   for (const c of r.candidatos) assert.notEqual(c.tipo, 'ambiguo')
 })
 
+test('matching: coincidencia cuyo motivo es «ubicación» o «proveedor» no se considera evidencia de identidad', async () => {
+  // Inventario con dos productos que pueden sacarse por ubicación/proveedor: un tornillo que vive donde los puños, y uno que coincide por proveedor.
+  const puños = prod('p1', 'PFL-01', null, 'Puños amarillos Italika FT150')
+  const tornillo = prod('t1', 'TOR-01', null, 'Tornillo cualquiera')
+  const otro = prod('o1', 'OTR-01', null, 'Candado U')
+  // El tornillo tiene la ubicación/proveedor que coincide con los puños (caso del bug reportado).
+  Object.assign(tornillo, { ubicacion: 'puños amarillos', proveedor: 'italika' })
+  const cliente = hacerCliente([puños, tornillo, otro])
+  const r = await matching.candidatosPorObservacion({
+    // @ts-expect-error cliente duck-type
+    cliente, observacion: { ...OBSERVACION, marca: 'Italika', modelo: null, codigo_impreso: null, referencia: null, terminos_busqueda: ['puños amarillos italika ft150'] }, pistas: {}, rol: 'Vendedor',
+  })
+  // El tornillo no debe aparecer entre candidatos aunque su ubicación coincida.
+  const ids = r.candidatos.map((c) => c.producto.id)
+  assert.ok(!ids.includes('t1'), `Un tornillo con ubicación «puños amarillos» no es un candidato legítimo (apareció: ${JSON.stringify(ids)})`)
+})
+
+test('matching: sin evidencia textual sólida, se devuelven pocos candidatos en vez de rellenar con «parecido»', async () => {
+  // Inventario de productos sin ninguna relación textual con lo observado.
+  const inventario = [
+    prod('x1', 'XX-01', null, 'Aceite 20W50'),
+    prod('x2', 'XX-02', null, 'Bujía iridio'),
+    prod('x3', 'XX-03', null, 'Filtro aire universal'),
+    prod('x4', 'XX-04', null, 'Chamarra piloto XL'),
+    prod('x5', 'XX-05', null, 'Termostato motocicleta 70°'),
+  ]
+  const cliente = hacerCliente(inventario)
+  const r = await matching.candidatosPorObservacion({
+    // @ts-expect-error cliente duck-type
+    cliente, observacion: { ...OBSERVACION, marca: 'XYZ123Nada', modelo: null, codigo_impreso: null, referencia: null, terminos_busqueda: ['pieza xyz 123 nada que ver'] }, pistas: {}, rol: 'Vendedor',
+  })
+  // Ningún producto parecido sin puntaje >= 0.62 debe entrar. La respuesta puede ser vacía: es correcto.
+  for (const c of r.candidatos) assert.notEqual(c.tipo, 'parecido', `no se rellena con parecidos; apareció ${JSON.stringify(c)}`)
+})
+
 // ---- Ruta HTTP ----
 function instalarFetchSimulado(opciones: { perfilRol?: 'Admin' | 'Vendedor'; rpc?: (nombre: string, params: unknown) => unknown } = {}) {
   const perfil = opciones.perfilRol ? { id: '11111111-1111-4111-8111-111111111111', correo: 'x@y.com', nombre: 'X', rol: opciones.perfilRol, activo: true } : null
@@ -249,3 +284,15 @@ test('ruta: modelo inválido en env → 500 con mensaje de configuración', asyn
     if (anterior) process.env.OPENAI_VISION_MODEL = anterior; else delete process.env.OPENAI_VISION_MODEL
   }
 })
+
+test('contraste: el diálogo de visión lleva clase propia y el CSS fuerza colores FAST LOOK de forma legible', () => {
+  const leer = (ruta: string) => readFileSync(new URL(`../${ruta}`, import.meta.url), 'utf8')
+  const componente = leer('components/escaner/BotonVisionIA.tsx'), css = leer('app/globals.css')
+  assert.match(componente, /className="[^"]*\bfl-vision-panel\b/, 'el <section> lleva la clase fl-vision-panel')
+  assert.match(css, /\.fl-vision-panel\s*\{[^}]*color-scheme:\s*dark/, 'declara color-scheme: dark para que el navegador no inyecte tema claro')
+  assert.match(css, /\.fl-vision-panel \.fl-photo-scan-keys button\s*\{[^}]*color:\s*#fff/, 'los chips de términos sugeridos tienen color blanco explícito')
+  assert.match(css, /\.fl-vision-panel \.fl-photo-scan-keys button\s*\{[^}]*background:\s*var\(--fl-black/, 'y fondo negro FAST LOOK para contraste suficiente')
+  assert.match(css, /\.fl-vision-panel \.fl-photo-scan-keys button:hover[^{]*\{[^}]*background:\s*var\(--fl-red/, 'el hover usa rojo FAST LOOK, no un color inventado')
+  assert.match(css, /\.fl-vision-panel \.fl-photo-scan-match\s*\{[^}]*color:\s*#111[^}]*background:\s*#fff/, 'las tarjetas de candidato tienen texto oscuro sobre blanco')
+})
+

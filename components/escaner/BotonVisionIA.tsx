@@ -120,7 +120,7 @@ export default function BotonVisionIA({ onElegir, etiqueta = 'IA' }: { onElegir:
       <Sparkles size={18} aria-hidden="true" /><span className="fl-photo-scan-label">{etiqueta}</span>
     </button>
     {abierto && <div className="fl-scanner-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) cerrar() }}>
-      <section className="fl-scanner fl-photo-scan" role="dialog" aria-modal="true" aria-labelledby="titulo-vision-ia">
+      <section className="fl-scanner fl-photo-scan fl-vision-panel" role="dialog" aria-modal="true" aria-labelledby="titulo-vision-ia">
         <header><div><span>INTELIGENCIA</span><h2 id="titulo-vision-ia">Identificar con IA</h2></div><button type="button" aria-label="Cerrar" onClick={cerrar}><X /></button></header>
         <input ref={archivoRef} type="file" accept="image/*" hidden onChange={elegirArchivo} />
         <input ref={capturaRef} type="file" accept="image/*" capture="environment" hidden onChange={elegirArchivo} />

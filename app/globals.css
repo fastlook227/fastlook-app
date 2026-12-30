@@ -1576,6 +1576,24 @@ button.fl-costos-eye:focus-visible{outline:3px solid #f1c40f;outline-offset:2px}
   .fl-supplier-sale-card { grid-template-rows: auto 170px minmax(0, 1fr) auto; }
 }
 
+/* FAST LOOK Vision · contraste defensivo para el panel «Identificar con IA». Rojo, negro y blanco de la marca,
+   con especificidad suficiente para que ninguna hoja heredada (reset móvil o tema del navegador) deje botones
+   invisibles. Se aplica sólo dentro de .fl-vision-panel, así no afecta a otros escáneres. */
+.fl-vision-panel { color-scheme: dark; color: #fff; background: #111; }
+.fl-vision-panel .fl-photo-scan-help { color: #e4e4e4; }
+.fl-vision-panel .fl-photo-scan-help small { color: #b5b5b5; }
+.fl-vision-panel .fl-photo-scan-results h3 { color: var(--fl-red-light); }
+.fl-vision-panel .fl-photo-scan-keys button {
+  color: #fff; background: var(--fl-black, #111); border: 1px solid var(--fl-red, #c21c1c);
+  font-weight: 800;
+}
+.fl-vision-panel .fl-photo-scan-keys button:hover,
+.fl-vision-panel .fl-photo-scan-keys button:focus-visible { color: #fff; background: var(--fl-red, #c21c1c); }
+.fl-vision-panel .fl-photo-scan-keys button > * { color: inherit; }
+.fl-vision-panel .fl-photo-scan-match { color: #111; background: #fff; }
+.fl-vision-panel .fl-photo-scan-match.is-aproximada { color: #111; background: #fff8e1; }
+.fl-vision-panel .fl-photo-scan-match small { color: #333; }
+
 /* Fase 2 · tarjetas de proveedor tocables y previsualización (teléfono y computadora). */
 .fl-supplier-sale-card { grid-template-rows: auto minmax(0, 1fr) auto; }
 .fl-supplier-sale-open { display: grid; grid-template-rows: 150px auto; align-content: start; width: 100%; min-width: 0; padding: 0; color: inherit; text-align: left; background: #fff; border: 0; font: inherit; cursor: pointer; }

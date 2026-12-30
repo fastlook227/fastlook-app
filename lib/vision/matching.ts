@@ -10,9 +10,13 @@ import type { ObservacionVision } from '@/lib/vision/identificar'
 //   1. Código de barras exacto      (puntaje 1.00, tipo 'codigo_barras_exacto')
 //   2. Código interno FAST LOOK     (puntaje 0.95, tipo 'codigo_interno_exacto')
 //   3. Ambigüedad: el mismo string coincide con codigo_barras de A y codigo de B (productos distintos) → ambos marcados 'ambiguo', puntaje 0.90, requiere confirmación visual.
-//   4. Coincidencia textual del asistente (puntaje del asistente, tipo 'textual').
-//   5. Productos parecidos como fallback.
+//   4. Coincidencia textual del asistente (puntaje del asistente, tipo 'textual') — SÓLO por nombre, código o categoría;
+//      se descartan coincidencias cuyo único punto de contacto sea la ubicación o el proveedor, porque dónde esté o
+//      quién surta una pieza no identifica qué pieza es.
+// No se incluyen 'parecido' como fallback: mejor devolver menos candidatos que llenar la lista con irrelevantes.
 // No modifica ni crea productos; solo clasifica lo existente.
+
+const CAMPOS_IGNORADOS_PARA_IDENTIDAD = /ubicaci[oó]n|proveedor/i
 
 export type TipoCoincidenciaVision = 'codigo_barras_exacto' | 'codigo_interno_exacto' | 'ambiguo' | 'textual' | 'parecido'
 
@@ -101,11 +105,12 @@ export async function candidatosPorObservacion(args: {
     const partesTexto = [observacion.marca, observacion.modelo, ...observacion.terminos_busqueda].filter((p): p is string => !!p && p.length > 0)
     terminoTextual = partesTexto.join(' ').trim() || null
     if (terminoTextual) {
-      const { coincidencias, productosParecidos } = await buscarProductos(terminoTextual, rol, cliente)
-      const extras: ResultadoBusquedaProducto[] = [...coincidencias, ...productosParecidos]
-      for (const extra of extras) {
+      const { coincidencias } = await buscarProductos(terminoTextual, rol, cliente)
+      for (const extra of coincidencias) {
+        if (CAMPOS_IGNORADOS_PARA_IDENTIDAD.test(extra.motivoCoincidencia || '')) continue
+        if (extra.puntaje < 0.62) continue
         if (candidatos.some((c) => c.producto.id === extra.producto.id)) continue
-        candidatos.push({ ...extra, tipo: extra.puntaje >= 0.62 ? 'textual' : 'parecido', codigo_detonante: null, ambiguedad: false })
+        candidatos.push({ ...extra, tipo: 'textual', codigo_detonante: null, ambiguedad: false })
         if (candidatos.length >= 5) break
       }
     }
