@@ -5,8 +5,10 @@ import { obtenerOpenAI } from '@/lib/openai'
 import { obtenerSupabaseAdmin } from '@/lib/supabaseAdmin'
 import { registrarConsumo, leerEstado } from '@/lib/vision/presupuesto'
 import { ErrorModeloVision, exigirModeloVision, identificarImagen } from '@/lib/vision/identificar'
-import { candidatosPorObservacion } from '@/lib/vision/matching'
+import { candidatosPorObservacion, type CandidatoVision } from '@/lib/vision/matching'
 import { compararVisualmente } from '@/lib/vision/comparacionVisual'
+import { EmbeddingNoConfigurado, generarEmbeddingImagen, proveedorConfigurado } from '@/lib/vision/embeddingImagen'
+import { buscarPorEmbedding } from '@/lib/vision/indiceVisual'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -61,14 +63,47 @@ export async function POST(request: Request) {
     const pistas = pistasParse.data
 
     const compararVisual = form.get('comparar_visual') === '1'
+    const modoVisualIndice = form.get('modo_visual_indice') === '1'
 
     const comienzo = Date.now()
-    const base64 = Buffer.from(await imagen.arrayBuffer()).toString('base64')
+    const bytesImagen = Buffer.from(await imagen.arrayBuffer())
+    const base64 = bytesImagen.toString('base64')
     const observacion = await identificarImagen(obtenerOpenAI(), base64, imagen.type, modelo, { signal: abort.signal })
 
     // El matching usa el token del usuario → respeta RLS. La IA ya se cobró; no se reintenta.
     const clienteUsuario = clienteSupabaseUsuario(request)
-    const { candidatos: candidatosIniciales, termino_textual_usado, ambiguo } = await candidatosPorObservacion({ cliente: clienteUsuario, observacion, pistas, rol: perfil.rol })
+    const { candidatos: candidatosTextuales, termino_textual_usado, ambiguo } = await candidatosPorObservacion({ cliente: clienteUsuario, observacion, pistas, rol: perfil.rol })
+
+    // Búsqueda visual global por embeddings (opt-in). Se añade a los candidatos textuales, deduplicando por producto_id.
+    // Si el proveedor no está configurado o la migración no está aplicada, se sigue con textuales y se avisa en diagnostico.
+    let candidatosIniciales: CandidatoVision[] = candidatosTextuales
+    const indiceDiag: { solicitado: boolean; proveedor: string; estado: 'ejecutado' | 'omitido_sin_proveedor' | 'omitido_sin_indice' | 'sin_resultados' | 'error'; vecinos_encontrados: number; motivo: string | null } = {
+      solicitado: modoVisualIndice, proveedor: proveedorConfigurado(), estado: 'omitido_sin_proveedor', vecinos_encontrados: 0, motivo: null,
+    }
+    if (modoVisualIndice) {
+      if (proveedorConfigurado() === 'none') {
+        indiceDiag.estado = 'omitido_sin_proveedor'
+        indiceDiag.motivo = 'VISION_EMBEDDING_PROVIDER no configurado.'
+      } else {
+        try {
+          const emb = await generarEmbeddingImagen(bytesImagen, imagen.type)
+          const resultado = await buscarPorEmbedding(clienteUsuario, emb.vector, 5, perfil.rol)
+          if (resultado.ok) {
+            indiceDiag.estado = 'ejecutado'
+            indiceDiag.vecinos_encontrados = resultado.candidatos.length
+            const yaEstaban = new Set(candidatosTextuales.map((c) => c.producto.id))
+            const nuevos = resultado.candidatos.filter((c) => !yaEstaban.has(c.producto.id))
+            candidatosIniciales = [...candidatosTextuales, ...nuevos].slice(0, 5)
+          } else {
+            indiceDiag.estado = resultado.motivo === 'no_instalado' ? 'omitido_sin_indice' : resultado.motivo === 'sin_resultados' ? 'sin_resultados' : 'error'
+            indiceDiag.motivo = resultado.mensaje
+          }
+        } catch (e) {
+          indiceDiag.estado = e instanceof EmbeddingNoConfigurado ? 'omitido_sin_proveedor' : 'error'
+          indiceDiag.motivo = e instanceof Error ? e.message : 'fallo desconocido'
+        }
+      }
+    }
 
     // Comparación visual opt-in: segunda llamada multimodal con las fotos de los candidatos. Consumo adicional registrado
     // atómicamente; si el presupuesto no permite, la lista se devuelve sin re-ranking visual y con aviso explícito.
@@ -128,6 +163,7 @@ export async function POST(request: Request) {
       termino_textual_usado,
       comparacion_visual_ejecutada: comparacionVisualEjecutada,
       diagnostico_visual: diagnosticoVisual,
+      indice_visual: indiceDiag,
       presupuesto: presupuestoFinal,
       aviso: [avisoBase, avisoComparacion].filter(Boolean).join(' · ') || null,
     })

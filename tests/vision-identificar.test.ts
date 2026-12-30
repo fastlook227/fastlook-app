@@ -451,6 +451,115 @@ test('comparacion visual: reordena candidatos poniendo primero los es_match=true
   assert.equal(c.comentario_visual, 'misma silueta y color')
 })
 
+// ---- V4: índice visual por embeddings ----
+
+test('embeddingImagen: default «none» lanza EmbeddingNoConfigurado con mensaje claro', async () => {
+  const anterior = process.env.VISION_EMBEDDING_PROVIDER
+  delete process.env.VISION_EMBEDDING_PROVIDER
+  try {
+    // @ts-expect-error TS nativo
+    const mod = await import('../lib/vision/embeddingImagen.ts') as typeof import('../lib/vision/embeddingImagen')
+    assert.equal(mod.proveedorConfigurado(), 'none')
+    await assert.rejects(() => mod.generarEmbeddingImagen(Buffer.from('xx'), 'image/jpeg'), (e: unknown) => (e as Error).name === 'EmbeddingNoConfigurado')
+  } finally {
+    if (anterior) process.env.VISION_EMBEDDING_PROVIDER = anterior
+  }
+})
+
+test('embeddingImagen: hashImagen es determinista y los mismos bytes dan el mismo hash', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/embeddingImagen.ts') as typeof import('../lib/vision/embeddingImagen')
+  const a = mod.hashImagen(Buffer.from('fotografia_bytes'))
+  const b = mod.hashImagen(Buffer.from('fotografia_bytes'))
+  const c = mod.hashImagen(Buffer.from('fotografia_otra'))
+  assert.equal(a, b, 'determinista')
+  assert.notEqual(a, c, 'distintos bytes → distinto hash')
+  assert.match(a, /^[0-9a-f]+$/, 'hex')
+})
+
+test('indiceVisual: buscarPorEmbedding mapea vecinos a CandidatoVision con tipo visual y confianza por distancia', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/indiceVisual.ts') as typeof import('../lib/vision/indiceVisual')
+  const cliente = { rpc: async (nombre: string) => {
+    if (nombre !== 'buscar_vecinos_visuales') return { data: null, error: null }
+    return { data: [
+      { producto_id: 'p1', nombre: 'Protector cubremanos rojo', codigo: 'PRM-01', codigo_barras: null, precio: 350, costo: 180, stock: 4, ubicacion: 'A2', proveedor: 'X', tipo: 'accesorios', imagen_url: 'u1', imagen_thumbnail_url: 't1', distancia: 0.08 },
+      { producto_id: 'p2', nombre: 'Casco negro', codigo: 'CAS-03', codigo_barras: null, precio: 900, costo: 500, stock: 2, ubicacion: 'B1', proveedor: 'Y', tipo: 'cascos', imagen_url: 'u2', imagen_thumbnail_url: null, distancia: 0.9 },
+    ], error: null }
+  } }
+  // @ts-expect-error duck-type
+  const r = await mod.buscarPorEmbedding(cliente, [0.1, 0.2], 5, 'Vendedor')
+  assert.equal(r.ok, true)
+  if (r.ok) {
+    // El casco a distancia 0.9 se filtra (>0.6); solo queda el protector.
+    assert.equal(r.candidatos.length, 1)
+    assert.equal(r.candidatos[0].producto.id, 'p1')
+    assert.equal(r.candidatos[0].tipo, 'visual')
+    assert.equal(r.candidatos[0].confianza_match, 'alta', 'distancia 0.08 → confianza alta')
+    assert.ok(r.candidatos[0].motivoCoincidencia.includes('Similitud visual'))
+  }
+})
+
+test('indiceVisual: si la migración no está (PGRST202), devuelve motivo «no_instalado»', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/indiceVisual.ts') as typeof import('../lib/vision/indiceVisual')
+  const cliente = { rpc: async () => ({ data: null, error: { code: 'PGRST202', message: 'rpc faltante' } }) }
+  // @ts-expect-error duck-type
+  const r = await mod.buscarPorEmbedding(cliente, [0.1], 5, 'Vendedor')
+  assert.equal(r.ok, false)
+  if (!r.ok) assert.equal(r.motivo, 'no_instalado')
+})
+
+test('indiceVisual: distancias muy altas se descartan en vez de devolverlas como falsos positivos', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/indiceVisual.ts') as typeof import('../lib/vision/indiceVisual')
+  const cliente = { rpc: async () => ({ data: [
+    { producto_id: 'x', nombre: 'Nada que ver', codigo: 'XX', codigo_barras: null, precio: 0, costo: 0, stock: 0, ubicacion: '', proveedor: '', tipo: '', imagen_url: 'u', imagen_thumbnail_url: null, distancia: 1.8 },
+  ], error: null }) }
+  // @ts-expect-error duck-type
+  const r = await mod.buscarPorEmbedding(cliente, [0.1], 5, 'Vendedor')
+  assert.equal(r.ok, false, 'sin candidatos cercanos, se avisa en lugar de devolverlos')
+  if (!r.ok) assert.equal(r.motivo, 'sin_resultados')
+})
+
+test('ruta indexar: Vendedor → 403 (solo Admin puede ejecutar la indexación)', async () => {
+  instalarFetchSimulado({ perfilRol: 'Vendedor' })
+  // @ts-expect-error TS nativo
+  const { POST } = await import('../app/api/vision/indexar/route.ts') as typeof import('../app/api/vision/indexar/route')
+  const r = await POST(new Request('http://x/api/vision/indexar', { method: 'POST', headers: { authorization: 'Bearer token-ok' }, body: JSON.stringify({ lote: 3 }) }))
+  assert.equal(r.status, 403)
+})
+
+test('ruta indexar: sin proveedor configurado → 503 con mensaje claro', async () => {
+  const anterior = process.env.VISION_EMBEDDING_PROVIDER
+  delete process.env.VISION_EMBEDDING_PROVIDER
+  try {
+    instalarFetchSimulado({ perfilRol: 'Admin' })
+    // @ts-expect-error TS nativo
+    const { POST } = await import('../app/api/vision/indexar/route.ts') as typeof import('../app/api/vision/indexar/route')
+    const r = await POST(new Request('http://x/api/vision/indexar', { method: 'POST', headers: { authorization: 'Bearer token-ok' }, body: JSON.stringify({ lote: 3 }) }))
+    assert.equal(r.status, 503)
+    const body = await r.json() as { mensaje: string }
+    assert.match(body.mensaje, /VISION_EMBEDDING_PROVIDER/)
+  } finally {
+    if (anterior) process.env.VISION_EMBEDDING_PROVIDER = anterior
+  }
+})
+
+test('SQL: la migración declara pgvector, tabla y RPCs necesarias para búsqueda visual', () => {
+  const leer = (ruta: string) => readFileSync(new URL(`../${ruta}`, import.meta.url), 'utf8')
+  const sql = leer('fastlook_vision_indice.sql'), rollback = leer('fastlook_vision_indice_rollback.sql')
+  assert.match(sql, /create extension if not exists vector/, 'habilita pgvector')
+  assert.match(sql, /vision_indice_productos[\s\S]+embedding vector\(1024\)/, 'tabla con vector(1024)')
+  assert.match(sql, /buscar_vecinos_visuales/, 'RPC de búsqueda')
+  assert.match(sql, /estado_indice_visual/, 'RPC de estado')
+  assert.match(sql, /upsert_vision_indice/, 'RPC de upsert')
+  assert.match(sql, /enable row level security/, 'RLS habilitado')
+  assert.match(sql, /security definer set search_path = ''/, 'funciones endurecidas')
+  assert.match(sql, /grant execute on function public\.upsert_vision_indice[\s\S]+to service_role/, 'upsert solo service_role')
+  assert.match(rollback, /drop table if exists public\.vision_indice_productos/, 'rollback remueve la tabla')
+})
+
 test('comparacion visual: si ningún candidato trae imagen, devuelve la lista intacta sin llamar al modelo', async () => {
   // @ts-expect-error TS nativo
   const comparacionVisual = await import('../lib/vision/comparacionVisual.ts') as typeof import('../lib/vision/comparacionVisual')

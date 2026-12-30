@@ -2,6 +2,77 @@
 
 Fecha: 2026-12-29 · rama `feat/fastlook-vision`, **sin commit a main, sin SQL ejecutado en producción, sin cambios en inventario**.
 
+## V4 — Búsqueda visual global por embeddings (29-dic-2026)
+
+Problema: el matching V3.1 depende de que OpenAI genere palabras que existan en el nombre del producto. Si un protector real se llama `"ACM-01 rojo"` en inventario, ninguna palabra coincide y queda invisible para la IA. V4 añade un camino independiente del texto: embeddings visuales + pgvector.
+
+### Arquitectura
+
+```
+Foto del usuario ──► POST /api/vision/identificar?modo_visual_indice=1
+                     │
+                     ├─► OpenAI multimodal (observación V3.1, matching textual)
+                     │
+                     └─► Proveedor de embeddings visuales ──► vector
+                                                               │
+                                                               ▼
+                                                     Supabase pgvector
+                                                     (vision_indice_productos)
+                                                               │
+                                                               ▼
+                                              RPC buscar_vecinos_visuales
+                                              (coseno, top-5, dist ≤ 0.6)
+                                                               │
+                                                               ▼
+                                             Candidatos tipo="visual"
+                                             Confianza por distancia:
+                                               ≤0.15 alta · ≤0.35 media · resto baja
+```
+
+### Tecnología y costos (referencia, pendiente de autorización)
+
+| Proveedor | Modelo | Dim | Costo por imagen | Notas |
+|---|---|---|---|---|
+| Cohere | `embed-v4.0` (image) | 1024 | ~$0.0001 (0.10 USD / 1M tokens equiv.) | Recomendado por simplicidad: solo API key |
+| Google Vertex AI | `multimodalembedding@001` | 1408 | ~$0.0001 | Más preciso, pero requiere service-account y ajustar `vector(1408)` en el SQL |
+| OpenAI | — | — | — | **No ofrece embeddings de imagen.** Nunca sustituir por embeddings de texto |
+
+**Default implementado**: `VISION_EMBEDDING_PROVIDER=none` — infraestructura completa sin gasto. Hasta que apruebes, ninguna llamada facturable se dispara.
+
+### Entregado en este commit
+
+1. **SQL preparado, no aplicado**: [fastlook_vision_indice.sql](fastlook_vision_indice.sql) + [fastlook_vision_indice_rollback.sql](fastlook_vision_indice_rollback.sql). Habilita `vector`, crea `vision_indice_productos(producto_id PK, imagen_hash, embedding vector(1024), modelo, version, dim, indexado_at)`, índice IVFFLAT coseno, RLS lectura `authenticated`, 3 RPCs (`buscar_vecinos_visuales`, `estado_indice_visual`, `upsert_vision_indice`) con `SECURITY DEFINER` + `search_path = ''`. `upsert_vision_indice` solo `service_role`.
+2. **`lib/vision/embeddingImagen.ts`**: interfaz `generarEmbeddingImagen(buffer, mime) → {vector, modelo, version, dim}` con switch Cohere / Vertex / none. `hashImagen` (SHA-256) para deduplicación.
+3. **`lib/vision/indiceVisual.ts`**: `buscarPorEmbedding` consume la RPC, filtra distancia >0.6, mapea a `CandidatoVision` con `tipo: 'visual'` y `confianza_match` por distancia. `leerEstadoIndice` para dashboards admin.
+4. **`/api/vision/indexar`** (Admin, POST): lotes de hasta 25 por llamada (default 10). Idempotente: salta productos cuyo `imagen_hash` no cambió. Descarga la miniatura (`imagen_thumbnail_url` si existe, si no `imagen_url`). Reintentos por fallo transitorio quedan al cliente que llama. Vendedor → 403. Sin proveedor → 503.
+5. **Extensión a `/api/vision/identificar`**: nuevo flag `modo_visual_indice=1`. Genera embedding de la foto subida y añade vecinos del índice como candidatos, deduplicando con los textuales. Nuevo campo de respuesta `indice_visual` con `{solicitado, proveedor, estado, vecinos_encontrados, motivo}`. Si el proveedor o la migración no existen, el flujo V3.1 sigue funcionando y la UI muestra el motivo.
+6. **UI**: nuevo checkbox "Buscar por similitud visual en el inventario indexado". La respuesta muestra una línea de advertencia cuando el índice no está disponible.
+
+### No entregado (consciente, documentado)
+
+- **Confirmaciones del trabajador para retroalimentación**: pendiente SQL (`vision_confirmaciones` con `producto_id`, `imagen_hash`, `decision 'match'|'reject'`, `confirmado_por`, `confirmado_en`). No lo escribí porque implica otro proceso administrativo y no hay vector claro sin el feedback loop previo. Si apruebas el proveedor, lo entrego en el siguiente commit con el SQL + endpoint + UI.
+- **Progreso en vivo durante indexación masiva**: ahora mismo `/api/vision/indexar` procesa un lote por llamada y devuelve el estado. Un cliente admin puede llamar repetidamente hasta que `estado.pendientes === 0`. Si quieres una vista "ejecutándose", es otra pantalla.
+- **Cableado real del proveedor Vertex**: dejé la rama como stub documentado. Cohere es trivial de activar (API key); Vertex necesita service-account OAuth2 y cambiar dimensión a 1408 en el SQL.
+- **Análisis de costos por lote del inventario completo**: depende de cuántos productos con imagen tenga (`GET /api/vision/indexar` lo reporta cuando el proveedor esté configurado y la migración aplicada). Con Cohere @ $0.0001/img: 1000 fotos ≈ $0.10 USD. 10 000 fotos ≈ $1 USD. El tope actual de `vision_consumo` es $2 USD estimado — quedarse corto es probable si hay mucho inventario; subir el tope a $5 USD cubre con holgura.
+
+### Cómo activar la búsqueda visual real
+
+1. **Decide proveedor** (recomendado: Cohere). Crea la cuenta y genera la API key.
+2. **Aplica SQL** en Supabase producción: `fastlook_vision_indice.sql`. Con Cohere la dimensión 1024 queda; con Vertex, cambia `vector(1024)` → `vector(1408)` antes de aplicar.
+3. **Añade envs** en Vercel: `VISION_EMBEDDING_PROVIDER=cohere`, `COHERE_API_KEY=...`.
+4. **Indexa** desde el panel admin llamando `POST /api/vision/indexar` con `{"lote": 10}` repetidamente hasta que `estado.pendientes === 0`. También puedes forzar reindexar todo con `{"lote": 10, "forzar": true}`.
+5. **Prueba** desde el modal de IA con el nuevo checkbox "Buscar por similitud visual…".
+
+### Pruebas (36/36 verde, build limpio)
+
+Nuevos tests V4: proveedor `none` lanza error claro; `hashImagen` determinista; `buscarPorEmbedding` mapea a `CandidatoVision` con confianza por distancia; `PGRST202` → `no_instalado`; distancias altas se descartan (no hay falsos positivos); indexar con Vendedor → 403; indexar sin proveedor → 503; el SQL declara pgvector + tabla + 3 RPCs + RLS.
+
+### Lo que NO cambió
+
+Ventas, precios, stock, códigos, ubicaciones, columna `productos.ubicacion`, flujo de confirmación manual (sigue siendo el trabajador quien confirma tocando un candidato). Presupuesto `vision_consumo` intacto; la indexación es facturable **sólo** si se configura un proveedor, y entonces cada lote cuenta como una llamada del tope estándar (conservador — el costo real del embedding es mucho menor que $0.003).
+
+---
+
 ## V3.1 — Correcciones a falsos positivos (29-dic-2026)
 
 Dos casos reales en el teléfono dispararon este cambio:

@@ -19,7 +19,8 @@ interface Observacion {
   nivel_incertidumbre: 'baja' | 'media' | 'alta'
 }
 interface DiagnosticoVisual { solicitado: boolean; candidatos_total: number; candidatos_con_imagen: number; imagenes_comparadas: number; resultado: 'ejecutada' | 'omitida_sin_fotos' | 'omitida_presupuesto' | 'omitida_no_solicitada' | 'error'; motivo: string | null }
-interface RespuestaVision { ok: true; observacion: Observacion; candidatos: ResultadoCandidato[]; ambiguo: boolean; modelo: string; latencia_ms: number; aviso: string | null; comparacion_visual_ejecutada?: boolean; diagnostico_visual?: DiagnosticoVisual; presupuesto: { gasto_usd: number; tope_usd: number; llamadas_hora: number; limite_hora: number } }
+interface IndiceVisualDiag { solicitado: boolean; proveedor: string; estado: 'ejecutado' | 'omitido_sin_proveedor' | 'omitido_sin_indice' | 'sin_resultados' | 'error'; vecinos_encontrados: number; motivo: string | null }
+interface RespuestaVision { ok: true; observacion: Observacion; candidatos: ResultadoCandidato[]; ambiguo: boolean; modelo: string; latencia_ms: number; aviso: string | null; comparacion_visual_ejecutada?: boolean; diagnostico_visual?: DiagnosticoVisual; indice_visual?: IndiceVisualDiag; presupuesto: { gasto_usd: number; tope_usd: number; llamadas_hora: number; limite_hora: number } }
 type Estado = { fase: 'inicio' } | { fase: 'camara' } | { fase: 'procesando'; etapa: string } | { fase: 'resultados'; datos: RespuestaVision } | { fase: 'error'; mensaje: string }
 
 const mensajeCamara = (error: unknown) => {
@@ -55,6 +56,8 @@ export default function BotonVisionIA({ onElegir, etiqueta = 'IA' }: { onElegir:
   const [estado, setEstado] = useState<Estado>({ fase: 'inicio' })
   // Opt-in: comparar la foto contra las fotos de los candidatos del inventario. Doble llamada al modelo.
   const [compararVisual, setCompararVisual] = useState(false)
+  // Opt-in: búsqueda visual global por embeddings de imagen (V4). Requiere índice indexado por un Admin.
+  const [modoVisualIndice, setModoVisualIndice] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const archivoRef = useRef<HTMLInputElement>(null)
@@ -116,6 +119,7 @@ export default function BotonVisionIA({ onElegir, etiqueta = 'IA' }: { onElegir:
       const form = new FormData()
       form.append('imagen', comprimida, 'imagen.jpg')
       if (compararVisual) form.append('comparar_visual', '1')
+      if (modoVisualIndice) form.append('modo_visual_indice', '1')
 
       const controller = new AbortController()
       abortRef.current = controller
@@ -156,11 +160,17 @@ export default function BotonVisionIA({ onElegir, etiqueta = 'IA' }: { onElegir:
           <p className="fl-photo-scan-help">
             <label><input type="checkbox" checked={compararVisual} onChange={(e) => setCompararVisual(e.target.checked)} /> Comparar también con las fotos del inventario (2 llamadas al modelo).</label>
           </p>
+          <p className="fl-photo-scan-help">
+            <label><input type="checkbox" checked={modoVisualIndice} onChange={(e) => setModoVisualIndice(e.target.checked)} /> Buscar por similitud visual en el inventario indexado (requiere índice activo).</label>
+          </p>
         </>}
 
         {estado.fase === 'resultados' && <div className="fl-photo-scan-results">
           <p className="fl-photo-scan-status is-warning" role="status"><AlertTriangle />{etiquetaConfianza(estado.datos)}</p>
           {estado.datos.aviso && <p className="fl-photo-scan-status is-warning" role="status"><AlertTriangle />{estado.datos.aviso}</p>}
+          {estado.datos.indice_visual?.solicitado && estado.datos.indice_visual.estado !== 'ejecutado' && (
+            <p className="fl-photo-scan-status is-warning" role="status"><AlertTriangle />Índice visual no disponible: {estado.datos.indice_visual.motivo || estado.datos.indice_visual.estado}</p>
+          )}
 
           <h3>Hipótesis de identidad</h3>
           <p className="fl-photo-scan-help"><strong>{describir(estado.datos.observacion)}</strong>
