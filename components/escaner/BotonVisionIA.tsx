@@ -5,16 +5,19 @@ import { useEffect, useRef, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { detenerMediaStream } from '@/utils/codigoBarras'
 
-interface ProductoCandidato { id: string; nombre: string; codigo: string; precio: number; existencia: number; ubicacion: string; proveedor: string; categoria: string }
-type TipoCoincidencia = 'codigo_barras_exacto' | 'codigo_interno_exacto' | 'ambiguo' | 'textual' | 'parecido'
-interface ResultadoCandidato { producto: ProductoCandidato; puntaje: number; motivoCoincidencia: string; tipo: TipoCoincidencia; codigo_detonante: string | null; ambiguedad: boolean }
+interface ProductoCandidato { id: string; nombre: string; codigo: string; precio: number; existencia: number; ubicacion: string; proveedor: string; categoria: string; imagen_url?: string | null }
+type TipoCoincidencia = 'codigo_barras_exacto' | 'codigo_interno_exacto' | 'ambiguo' | 'textual' | 'parecido' | 'visual'
+interface ResultadoCandidato { producto: ProductoCandidato; puntaje: number; motivoCoincidencia: string; tipo: TipoCoincidencia; codigo_detonante: string | null; ambiguedad: boolean; comentario_visual?: string | null }
 interface Observacion {
-  marca: string | null; modelo: string | null; referencia: string | null; codigo_impreso: string | null
-  descripcion: string; medidas: string | null; lado: 'izquierdo' | 'derecho' | null
-  conectores: string | null; numero_pines: number | null
-  terminos_busqueda: string[]; es_etiqueta_legible: boolean; pistas: string[]
+  tipo_pieza: string | null; funcion_probable: string | null; nombres_comerciales_posibles: string[]
+  material: string | null; color_principal: string | null; color_secundario: string | null
+  componentes_visibles: string[]; tipo_montaje: string | null; cantidad_piezas: number | null
+  medidas: string | null; lado: 'izquierdo' | 'derecho' | null; conectores: string | null; numero_pines: number | null
+  marca: string | null; modelo: string | null; referencia: string | null; codigo_impreso: string | null; es_etiqueta_legible: boolean
+  terminos_busqueda: string[]; descripcion: string; pistas: string[]
+  nivel_incertidumbre: 'baja' | 'media' | 'alta'
 }
-interface RespuestaVision { ok: true; observacion: Observacion; candidatos: ResultadoCandidato[]; ambiguo: boolean; modelo: string; latencia_ms: number; aviso: string | null; presupuesto: { gasto_usd: number; tope_usd: number; llamadas_hora: number; limite_hora: number } }
+interface RespuestaVision { ok: true; observacion: Observacion; candidatos: ResultadoCandidato[]; ambiguo: boolean; modelo: string; latencia_ms: number; aviso: string | null; comparacion_visual_ejecutada?: boolean; presupuesto: { gasto_usd: number; tope_usd: number; llamadas_hora: number; limite_hora: number } }
 type Estado = { fase: 'inicio' } | { fase: 'camara' } | { fase: 'procesando'; etapa: string } | { fase: 'resultados'; datos: RespuestaVision } | { fase: 'error'; mensaje: string }
 
 const mensajeCamara = (error: unknown) => {
@@ -25,14 +28,22 @@ const mensajeCamara = (error: unknown) => {
   return 'Cámara no disponible. Usa «Elegir imagen».'
 }
 
-const describir = (o: Observacion): string => [o.marca, o.modelo, o.referencia || o.codigo_impreso, o.medidas, o.lado && `lado ${o.lado}`, o.conectores, o.numero_pines ? `${o.numero_pines} pines` : null]
+const describir = (o: Observacion): string => [o.tipo_pieza, o.marca, o.modelo, o.referencia || o.codigo_impreso, o.medidas, o.lado && `lado ${o.lado}`, o.conectores, o.numero_pines ? `${o.numero_pines} pines` : null]
   .filter(Boolean).join(' · ') || o.descripcion
+
+const ETIQUETA_INCERTIDUMBRE: Record<Observacion['nivel_incertidumbre'], string> = {
+  baja: 'Identificación confiable',
+  media: 'Identificación parcial · verifica',
+  alta: 'Identificación incierta · requiere confirmación visual',
+}
 
 /** Identificación con IA multimodal (OpenAI). Comprime en el dispositivo, llama a /api/vision/identificar y entrega la clave
  *  o el término que el usuario elija al buscador. No sube nada a Storage; la imagen vive sólo mientras dura la solicitud. */
 export default function BotonVisionIA({ onElegir, etiqueta = 'IA' }: { onElegir: (valor: string) => void; etiqueta?: string }) {
   const [abierto, setAbierto] = useState(false)
   const [estado, setEstado] = useState<Estado>({ fase: 'inicio' })
+  // Opt-in: comparar la foto contra las fotos de los candidatos del inventario. Doble llamada al modelo.
+  const [compararVisual, setCompararVisual] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const archivoRef = useRef<HTMLInputElement>(null)
@@ -93,6 +104,7 @@ export default function BotonVisionIA({ onElegir, etiqueta = 'IA' }: { onElegir:
 
       const form = new FormData()
       form.append('imagen', comprimida, 'imagen.jpg')
+      if (compararVisual) form.append('comparar_visual', '1')
 
       const controller = new AbortController()
       abortRef.current = controller
@@ -128,29 +140,61 @@ export default function BotonVisionIA({ onElegir, etiqueta = 'IA' }: { onElegir:
         {estado.fase === 'camara' && <div className="fl-scanner-preview"><video ref={videoRef} muted playsInline aria-label="Vista previa de la cámara" /></div>}
         {estado.fase === 'procesando' && <p className="fl-photo-scan-status" role="status"><RefreshCw className="is-spinning" />{estado.etapa}</p>}
         {estado.fase === 'error' && <p className="fl-photo-scan-status is-error" role="alert"><AlertTriangle />{estado.mensaje}</p>}
-        {estado.fase === 'inicio' && <p className="fl-photo-scan-help">Fotografía la pieza, el empaque o la etiqueta. La IA describe lo que ve y busca coincidencias en FAST LOOK. No reemplaza la verificación del código real.</p>}
+        {estado.fase === 'inicio' && <>
+          <p className="fl-photo-scan-help">Fotografía la pieza, el empaque o la etiqueta. La IA describe lo que ve y busca coincidencias en FAST LOOK. No reemplaza la verificación del código real.</p>
+          <p className="fl-photo-scan-help">
+            <label><input type="checkbox" checked={compararVisual} onChange={(e) => setCompararVisual(e.target.checked)} /> Comparar también con las fotos del inventario (2 llamadas al modelo).</label>
+          </p>
+        </>}
 
         {estado.fase === 'resultados' && <div className="fl-photo-scan-results">
+          <p className="fl-photo-scan-status is-warning" role="status"><AlertTriangle />{ETIQUETA_INCERTIDUMBRE[estado.datos.observacion.nivel_incertidumbre]}</p>
           {estado.datos.aviso && <p className="fl-photo-scan-status is-warning" role="status"><AlertTriangle />{estado.datos.aviso}</p>}
-          <h3>Lo que la IA observó</h3>
+
+          <h3>Hipótesis de identidad</h3>
           <p className="fl-photo-scan-help"><strong>{describir(estado.datos.observacion)}</strong>
-            {estado.datos.observacion.descripcion && <><br /><small>{estado.datos.observacion.descripcion}</small></>}
-            {estado.datos.observacion.pistas.length > 0 && <><br /><small>Pistas: {estado.datos.observacion.pistas.join(' · ')}</small></>}
+            {estado.datos.observacion.funcion_probable && <><br /><small>Función probable: {estado.datos.observacion.funcion_probable}</small></>}
+            {estado.datos.observacion.nombres_comerciales_posibles.length > 0 && <><br /><small>Nombres posibles: {estado.datos.observacion.nombres_comerciales_posibles.join(', ')}</small></>}
           </p>
 
-          <h3>Candidatos en inventario</h3>
-          {estado.datos.candidatos.length === 0 ? <p className="fl-photo-scan-help">Sin coincidencias en FAST LOOK. Prueba otra foto o busca por nombre.</p>
+          {(estado.datos.observacion.material || estado.datos.observacion.color_principal || estado.datos.observacion.componentes_visibles.length > 0 || estado.datos.observacion.tipo_montaje) && <>
+            <h3>Rasgos físicos observados</h3>
+            <p className="fl-photo-scan-help"><small>
+              {[
+                estado.datos.observacion.material && `Material: ${estado.datos.observacion.material}`,
+                estado.datos.observacion.color_principal && `Color: ${[estado.datos.observacion.color_principal, estado.datos.observacion.color_secundario].filter(Boolean).join(' / ')}`,
+                estado.datos.observacion.tipo_montaje && `Montaje: ${estado.datos.observacion.tipo_montaje}`,
+                estado.datos.observacion.cantidad_piezas && `${estado.datos.observacion.cantidad_piezas} piezas`,
+                estado.datos.observacion.componentes_visibles.length > 0 && `Componentes: ${estado.datos.observacion.componentes_visibles.join(', ')}`,
+              ].filter(Boolean).join(' · ')}
+            </small></p>
+          </>}
+
+          {estado.datos.observacion.es_etiqueta_legible && (estado.datos.observacion.marca || estado.datos.observacion.modelo || estado.datos.observacion.referencia || estado.datos.observacion.codigo_impreso) && <>
+            <h3>Lectura de etiqueta</h3>
+            <p className="fl-photo-scan-help"><small>
+              {[estado.datos.observacion.marca, estado.datos.observacion.modelo, estado.datos.observacion.referencia, estado.datos.observacion.codigo_impreso].filter(Boolean).join(' · ')}
+            </small></p>
+          </>}
+
+          {estado.datos.observacion.pistas.length > 0 && <p className="fl-photo-scan-help"><small>Pistas: {estado.datos.observacion.pistas.join(' · ')}</small></p>}
+
+          <h3>Candidatos en inventario{estado.datos.comparacion_visual_ejecutada ? ' (ordenados por comparación visual)' : ''}</h3>
+          {estado.datos.candidatos.length === 0 ? <p className="fl-photo-scan-help">No encontramos una coincidencia confiable en el inventario registrado. Puedes tomar otra fotografía desde otro ángulo.</p>
             : <ul>{estado.datos.candidatos.map((c) => {
               const exacto = c.tipo === 'codigo_barras_exacto'
               const claseUi = c.tipo === 'ambiguo' ? 'aproximada' : exacto ? 'exacta' : 'aproximada'
               const etiqueta = c.tipo === 'codigo_barras_exacto' ? 'Código de barras exacto'
                 : c.tipo === 'codigo_interno_exacto' ? 'Código interno exacto'
                 : c.tipo === 'ambiguo' ? 'Ambigüedad · confirma visualmente'
+                : c.tipo === 'visual' ? 'Coincidencia visual · verifica'
                 : c.tipo === 'textual' ? 'Coincidencia textual · verifica'
                 : 'Parecido · verifica'
               return <li key={c.producto.id}><button type="button" className={`fl-photo-scan-match is-${claseUi}`} onClick={() => elegir(c.producto.codigo || c.producto.nombre)}>
                 <span>{exacto ? <><CheckCircle2 size={15} />{etiqueta}</> : <><AlertTriangle size={15} />{etiqueta}</>}</span>
-                <strong>{c.producto.nombre}</strong><small>Código {c.producto.codigo} · {c.motivoCoincidencia}</small></button></li>
+                <strong>{c.producto.nombre}</strong>
+                <small>Código {c.producto.codigo} · {c.motivoCoincidencia}{c.comentario_visual ? ` — ${c.comentario_visual}` : ''}</small>
+              </button></li>
             })}</ul>}
 
           {estado.datos.observacion.terminos_busqueda.length > 0 && <>
@@ -158,7 +202,7 @@ export default function BotonVisionIA({ onElegir, etiqueta = 'IA' }: { onElegir:
             <div className="fl-photo-scan-keys">{estado.datos.observacion.terminos_busqueda.map((t) => <button type="button" key={t} onClick={() => elegir(t)} title="Buscar este término"><Sparkles size={14} />{t}</button>)}</div>
           </>}
 
-          <p className="fl-photo-scan-help"><small>Modelo {estado.datos.modelo} · {estado.datos.latencia_ms} ms · Presupuesto {estado.datos.presupuesto.gasto_usd.toFixed(4)} / {estado.datos.presupuesto.tope_usd.toFixed(2)} USD estimados · {estado.datos.presupuesto.llamadas_hora}/{estado.datos.presupuesto.limite_hora} llamadas en la última hora.</small></p>
+          <p className="fl-photo-scan-help"><small>Modelo {estado.datos.modelo} · {estado.datos.latencia_ms} ms{estado.datos.comparacion_visual_ejecutada ? ' · comparación visual activa' : ''} · Presupuesto {estado.datos.presupuesto.gasto_usd.toFixed(4)} / {estado.datos.presupuesto.tope_usd.toFixed(2)} USD estimados · {estado.datos.presupuesto.llamadas_hora}/{estado.datos.presupuesto.limite_hora} llamadas en la última hora.</small></p>
         </div>}
 
         <footer>

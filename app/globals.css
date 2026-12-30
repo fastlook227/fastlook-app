@@ -1576,6 +1576,22 @@ button.fl-costos-eye:focus-visible{outline:3px solid #f1c40f;outline-offset:2px}
   .fl-supplier-sale-card { grid-template-rows: auto 170px minmax(0, 1fr) auto; }
 }
 
+/* FAST LOOK Vision · fila de botones «Escanear código / Foto o etiqueta / Identificar con IA» en ¿Dónde está?
+   Usa su propia clase en lugar de .fl-ubi-chips (que inyecta background:#fff en los hijos y dejaba los botones
+   invisibles en reposo porque .fl-photo-scan-button declara color:#fff). Aquí se fijan colores FAST LOOK con la
+   especificidad del selector hijo-directo, sin !important y sin tocar otros módulos. */
+.fl-ubi-identificar { display: flex; flex-wrap: wrap; gap: 8px; }
+.fl-ubi-identificar > button, .fl-ubi-identificar > .fl-photo-scan-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 42px; padding: 0 13px;
+  color: #fff; background: var(--fl-black); border: 1px solid var(--fl-black); border-radius: 10px;
+  font-weight: 800; cursor: pointer;
+}
+.fl-ubi-identificar > button:hover, .fl-ubi-identificar > .fl-photo-scan-button:hover { background: var(--fl-red); border-color: var(--fl-red); }
+.fl-ubi-identificar > button:focus-visible, .fl-ubi-identificar > .fl-photo-scan-button:focus-visible { outline: 3px solid var(--fl-red-light); outline-offset: 2px; }
+.fl-ubi-identificar > button:disabled, .fl-ubi-identificar > .fl-photo-scan-button:disabled { opacity: .6; cursor: not-allowed; }
+.fl-ubi-identificar svg { width: 18px; height: 18px; flex: none; }
+
 /* FAST LOOK Vision · contraste defensivo para el panel «Identificar con IA». Rojo, negro y blanco de la marca,
    con especificidad suficiente para que ninguna hoja heredada (reset móvil o tema del navegador) deje botones
    invisibles. Se aplica sólo dentro de .fl-vision-panel, así no afecta a otros escáneres. */

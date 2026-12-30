@@ -192,7 +192,7 @@ export default function LocalizacionFastLook({ productos, onAgregar, onIrAVenta,
 
   const vistaBuscar = () => <section className="fl-ubi-seccion">
     <label className="fl-ubi-buscador"><Search aria-hidden /><input autoFocus type="search" inputMode="search" enterKeyHint="search" value={consulta} onChange={(e) => setConsulta(e.target.value)} placeholder="Nombre, código, medida, como le dice el cliente o código de ubicación (V1-A2)" aria-label="Buscar producto o ubicación" /></label>
-    <div className="fl-ubi-chips" role="group" aria-label="Identificar producto">
+    <div className="fl-ubi-identificar" role="group" aria-label="Identificar producto">
       <button type="button" onClick={() => setEscanerBuscar(true)} aria-label="Escanear código de barras"><ScanLine /> Escanear código</button>
       <BotonEscanerFoto productos={productos} incluirProveedores onElegir={setConsulta} etiqueta="Foto o etiqueta" />
       <BotonVisionIA onElegir={setConsulta} etiqueta="Identificar con IA" />

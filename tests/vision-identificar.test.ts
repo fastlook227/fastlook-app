@@ -39,9 +39,12 @@ const identificar = await import('../lib/vision/identificar.ts') as typeof impor
 const matching = await import('../lib/vision/matching.ts') as typeof import('../lib/vision/matching')
 
 const OBSERVACION = {
-  marca: 'Italika', modelo: 'FT150', referencia: 'DFS-108', codigo_impreso: 'DFS-108',
-  descripcion: 'Filtro de aceite.', medidas: null, lado: null, conectores: null, numero_pines: null,
-  terminos_busqueda: ['filtro aceite italika'], es_etiqueta_legible: true, pistas: [],
+  tipo_pieza: 'Filtro de aceite', funcion_probable: 'Filtrar el aceite del motor', nombres_comerciales_posibles: ['Filtro DFS-108'],
+  material: 'metal', color_principal: 'negro', color_secundario: null, componentes_visibles: ['tapa roscada'], tipo_montaje: 'rosca', cantidad_piezas: 1,
+  medidas: null, lado: null, conectores: null, numero_pines: null,
+  marca: 'Italika', modelo: 'FT150', referencia: 'DFS-108', codigo_impreso: 'DFS-108', es_etiqueta_legible: true,
+  terminos_busqueda: ['filtro aceite italika'], descripcion: 'Filtro de aceite.', pistas: [],
+  nivel_incertidumbre: 'baja' as const,
 }
 
 test('modelo: lista permitida; cualquier otro nombre explota con ErrorModeloVision', () => {
@@ -116,6 +119,13 @@ function hacerCliente(productosTabla: ProductoFila[]) {
           const barras = new Set(extraer(bloques[1] || ''))
           filtrados = filtrados.filter((p) => codigos.has((p.codigo || '').toUpperCase()) || barras.has((p.codigo_barras || '').toUpperCase()))
           return builder0
+        }
+        return builder0
+      },
+      in: (columna: string, valores: unknown[]) => {
+        if (columna === 'id') {
+          const set = new Set(valores.map((v) => String(v)))
+          filtrados = filtrados.filter((p) => set.has(p.id))
         }
         return builder0
       },
@@ -294,5 +304,63 @@ test('contraste: el diálogo de visión lleva clase propia y el CSS fuerza color
   assert.match(css, /\.fl-vision-panel \.fl-photo-scan-keys button\s*\{[^}]*background:\s*var\(--fl-black/, 'y fondo negro FAST LOOK para contraste suficiente')
   assert.match(css, /\.fl-vision-panel \.fl-photo-scan-keys button:hover[^{]*\{[^}]*background:\s*var\(--fl-red/, 'el hover usa rojo FAST LOOK, no un color inventado')
   assert.match(css, /\.fl-vision-panel \.fl-photo-scan-match\s*\{[^}]*color:\s*#111[^}]*background:\s*#fff/, 'las tarjetas de candidato tienen texto oscuro sobre blanco')
+})
+
+test('contraste exterior: los 3 botones de ¿Dónde está? usan fl-ubi-identificar con color visible desde reposo (bug: blanco/blanco)', () => {
+  const leer = (ruta: string) => readFileSync(new URL(`../${ruta}`, import.meta.url), 'utf8')
+  const localizacion = leer('components/ubicaciones/LocalizacionFastLook.tsx'), css = leer('app/globals.css')
+  assert.match(localizacion, /className="fl-ubi-identificar"/, 'el wrapper de la fila usa fl-ubi-identificar en vez de fl-ubi-chips (este último inyectaba background:#fff)')
+  assert.match(css, /\.fl-ubi-identificar > button[^{]*\{[^}]*color:\s*#fff/, 'los botones hijo tienen texto blanco')
+  assert.match(css, /\.fl-ubi-identificar > button[^{]*\{[^}]*background:\s*var\(--fl-black/, 'fondo negro FAST LOOK en reposo, no blanco')
+  assert.match(css, /\.fl-ubi-identificar > button:hover[^{]*\{[^}]*background:\s*var\(--fl-red/, 'hover usa rojo FAST LOOK')
+  assert.doesNotMatch(css, /\.fl-ubi-identificar > button[^{]*\{[^}]*!important/, 'sin !important indiscriminado')
+})
+
+test('prompt: pide tipo_pieza, función probable y nivel de incertidumbre', () => {
+  const leer = (ruta: string) => readFileSync(new URL(`../${ruta}`, import.meta.url), 'utf8')
+  const src = leer('lib/vision/identificar.ts')
+  for (const palabra of ['tipo_pieza', 'funcion_probable', 'nombres_comerciales_posibles', 'nivel_incertidumbre', 'material', 'componentes_visibles']) {
+    assert.ok(src.includes(palabra), `el schema/prompt debe pedir "${palabra}"`)
+  }
+})
+
+test('comparacion visual: reordena candidatos poniendo primero los es_match=true, preservando tipos de alta confianza', async () => {
+  // @ts-expect-error TS nativo
+  const comparacionVisual = await import('../lib/vision/comparacionVisual.ts') as typeof import('../lib/vision/comparacionVisual')
+  const candidatos = [
+    { producto: { id: 'a', codigo: 'A', nombre: 'A', existencia: 0, precio: 0, ubicacion: '', proveedor: '', categoria: '' }, puntaje: 1, motivoCoincidencia: 'Código barras exacto', tipo: 'codigo_barras_exacto' as const, codigo_detonante: 'A', ambiguedad: false, imagen_url: 'https://fake/a.jpg' },
+    { producto: { id: 'b', codigo: 'B', nombre: 'B', existencia: 0, precio: 0, ubicacion: '', proveedor: '', categoria: '' }, puntaje: 0.7, motivoCoincidencia: 'Coincidencia por nombre', tipo: 'textual' as const, codigo_detonante: null, ambiguedad: false, imagen_url: 'https://fake/b.jpg' },
+    { producto: { id: 'c', codigo: 'C', nombre: 'C', existencia: 0, precio: 0, ubicacion: '', proveedor: '', categoria: '' }, puntaje: 0.65, motivoCoincidencia: 'Coincidencia por nombre', tipo: 'textual' as const, codigo_detonante: null, ambiguedad: false, imagen_url: 'https://fake/c.jpg' },
+  ]
+  // El modelo "ve" que el candidato c es match, b no, y a conserva su tipo porque es codigo_barras_exacto.
+  const cliente = { responses: { parse: async () => ({ output_parsed: { ranking: [
+    { id_candidato: 'c', es_match: true, comentario: 'misma silueta y color' },
+    { id_candidato: 'b', es_match: false, comentario: 'otro perfil' },
+    { id_candidato: 'a', es_match: true, comentario: 'coincide' },
+  ] } }) } }
+  // @ts-expect-error cliente duck-type para la prueba
+  const r = await comparacionVisual.compararVisualmente(cliente, 'aGk=', 'image/jpeg', candidatos, 'gpt-4o-mini')
+  const ids = r.map((x) => x.producto.id)
+  // Los que el modelo marcó match van primero en el orden que el modelo los dio.
+  assert.deepEqual(ids.slice(0, 2), ['c', 'a'], `se reordena por es_match (ids=${JSON.stringify(ids)})`)
+  // El candidato 'a' (codigo_barras_exacto) conserva su tipo pese al match visual; el tipo no se pisa.
+  const a = r.find((x) => x.producto.id === 'a')!
+  assert.equal(a.tipo, 'codigo_barras_exacto', 'tipo de alta confianza no se sobrescribe por match visual')
+  // 'c' (textual) sí pasa a tipo 'visual'.
+  const c = r.find((x) => x.producto.id === 'c')!
+  assert.equal(c.tipo, 'visual')
+  assert.equal(c.comentario_visual, 'misma silueta y color')
+})
+
+test('comparacion visual: si ningún candidato trae imagen, devuelve la lista intacta sin llamar al modelo', async () => {
+  // @ts-expect-error TS nativo
+  const comparacionVisual = await import('../lib/vision/comparacionVisual.ts') as typeof import('../lib/vision/comparacionVisual')
+  let llamadas = 0
+  const cliente = { responses: { parse: async () => { llamadas++; return { output_parsed: { ranking: [] } } } } }
+  const candidatos = [{ producto: { id: 'a', codigo: 'A', nombre: 'A', existencia: 0, precio: 0, ubicacion: '', proveedor: '', categoria: '' }, puntaje: 0.7, motivoCoincidencia: 'nombre', tipo: 'textual' as const, codigo_detonante: null, ambiguedad: false, imagen_url: null }]
+  // @ts-expect-error duck-type
+  const r = await comparacionVisual.compararVisualmente(cliente, 'aGk=', 'image/jpeg', candidatos, 'gpt-4o-mini')
+  assert.equal(llamadas, 0, 'no se gasta una llamada cuando no hay imágenes que comparar')
+  assert.deepEqual(r.map((x) => x.producto.id), ['a'])
 })
 

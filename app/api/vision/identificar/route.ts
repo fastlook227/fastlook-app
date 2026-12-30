@@ -6,6 +6,7 @@ import { obtenerSupabaseAdmin } from '@/lib/supabaseAdmin'
 import { registrarConsumo, leerEstado } from '@/lib/vision/presupuesto'
 import { ErrorModeloVision, exigirModeloVision, identificarImagen } from '@/lib/vision/identificar'
 import { candidatosPorObservacion } from '@/lib/vision/matching'
+import { compararVisualmente } from '@/lib/vision/comparacionVisual'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -59,14 +60,48 @@ export async function POST(request: Request) {
     if (!pistasParse.success) return responder({ ok: false, mensaje: 'Pistas no válidas.' }, 400)
     const pistas = pistasParse.data
 
+    const compararVisual = form.get('comparar_visual') === '1'
+
     const comienzo = Date.now()
     const base64 = Buffer.from(await imagen.arrayBuffer()).toString('base64')
     const observacion = await identificarImagen(obtenerOpenAI(), base64, imagen.type, modelo, { signal: abort.signal })
-    const latenciaMs = Date.now() - comienzo
 
     // El matching usa el token del usuario → respeta RLS. La IA ya se cobró; no se reintenta.
     const clienteUsuario = clienteSupabaseUsuario(request)
-    const { candidatos, termino_textual_usado, ambiguo } = await candidatosPorObservacion({ cliente: clienteUsuario, observacion, pistas, rol: perfil.rol })
+    const { candidatos: candidatosIniciales, termino_textual_usado, ambiguo } = await candidatosPorObservacion({ cliente: clienteUsuario, observacion, pistas, rol: perfil.rol })
+
+    // Comparación visual opt-in: segunda llamada multimodal con las fotos de los candidatos. Consumo adicional registrado
+    // atómicamente; si el presupuesto no permite, la lista se devuelve sin re-ranking visual y con aviso explícito.
+    let candidatos = candidatosIniciales
+    let presupuestoFinal = registro.estado
+    let comparacionVisualEjecutada = false
+    let avisoComparacion: string | null = null
+    const tieneFoto = candidatosIniciales.some((c) => !!c.imagen_url)
+    if (compararVisual && tieneFoto) {
+      const registroVisual = await registrarConsumo(clienteAdmin, perfil.id, modelo)
+      if (!registroVisual.ok) {
+        avisoComparacion = `La comparación visual no se ejecutó: ${registroVisual.mensaje}`
+      } else {
+        try {
+          candidatos = await compararVisualmente(obtenerOpenAI(), base64, imagen.type, candidatosIniciales, modelo, { signal: abort.signal })
+          comparacionVisualEjecutada = true
+          presupuestoFinal = registroVisual.estado
+        } catch (e) {
+          avisoComparacion = 'La comparación visual falló; se muestran los candidatos originales.'
+          console.error('Comparación visual falló:', { nombre: e instanceof Error ? e.name : 'desconocido', mensaje: e instanceof Error ? e.message : 'sin mensaje' })
+          presupuestoFinal = registroVisual.estado
+        }
+      }
+    }
+    const latenciaMs = Date.now() - comienzo
+
+    const avisoBase = ambiguo
+      ? 'Un mismo código apunta a dos productos distintos (código de barras de uno es el código interno de otro). Confirma visualmente antes de agregar a cualquier operación.'
+      : candidatos.length === 0
+        ? 'No encontramos una coincidencia confiable en el inventario registrado.'
+        : candidatos[0]?.puntaje === 1
+          ? null
+          : 'Coincidencias por semejanza: verifica con el código real antes de confirmar.'
 
     return responder({
       ok: true,
@@ -76,14 +111,9 @@ export async function POST(request: Request) {
       modelo,
       latencia_ms: latenciaMs,
       termino_textual_usado,
-      presupuesto: registro.estado,
-      aviso: ambiguo
-        ? 'Un mismo código apunta a dos productos distintos (código de barras de uno es el código interno de otro). Confirma visualmente antes de agregar a cualquier operación.'
-        : candidatos.length === 0
-          ? 'La IA extrajo información pero no hay coincidencias en el inventario. Pide confirmación humana antes de asumir identidad.'
-          : candidatos[0]?.puntaje === 1
-            ? null
-            : 'Coincidencias por semejanza: verifica con el código real antes de confirmar.',
+      comparacion_visual_ejecutada: comparacionVisualEjecutada,
+      presupuesto: presupuestoFinal,
+      aviso: [avisoBase, avisoComparacion].filter(Boolean).join(' · ') || null,
     })
   } catch (error) {
     if (error instanceof ErrorAutenticacion) return responder({ ok: false, mensaje: error.message }, error.status)

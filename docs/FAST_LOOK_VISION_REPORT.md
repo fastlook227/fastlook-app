@@ -122,18 +122,65 @@ Para hacer la primera prueba real controlada (coste < 1 USD estimado):
 
 El tope por defecto de 2 USD se enforza en la RPC. Si el modelo elegido consume más que la estimación `OPENAI_VISION_USD_POR_LLAMADA`, el tope se alcanza antes; cuadra con el dashboard de OpenAI para recalibrar.
 
-## Búsqueda externa en internet
+## Búsqueda externa en internet (incluye investigación sobre «Google Lens»)
 
-Investigado. Opciones:
+**Estado**: no cableada en esta entrega. Hay un módulo listo para enchufarse (`lib/vision/busquedaVisualExterna.ts` no creado todavía) y un botón pendiente de añadir a la UI; se activará **sólo** cuando el dueño apruebe el proveedor y el presupuesto. Las notas de investigación:
 
-- **OpenAI Responses `web_search_preview` tool**: disponible como `tools: [{ type: 'web_search_preview' }]`. Se puede añadir al `responses.parse` existente. Precio documentado por OpenAI: ~25 USD por 1000 consultas (más tokens). No se habilita por defecto: con 2 USD de presupuesto sólo caben ~80 llamadas con búsqueda, y el objetivo primario es identificar por inventario interno primero.
-- **API externa (Tavily/Serper/Brave)**: requeriría nueva credencial y adaptador. Sin ventaja clara sobre la anterior en este caso.
+### Google Lens
 
-**Decisión**: no cablear la búsqueda externa en esta entrega. El endpoint está listo para aceptar un flag `usar_internet=true` en un siguiente paso; la integración son ~10 líneas en `lib/vision/identificar.ts` (añadir `tools` al `responses.parse`) + 1 flag en el body de la ruta + 1 checkbox en la UI. Los resultados externos deben:
+- **Google no ofrece una API pública oficial de Google Lens para integración por terceros**. La función «Buscar con Google Lens» está disponible desde el navegador y desde la app de Google, pero su API pública está restringida al ecosistema de Google (Pixel, Android, Chrome). Scraper no-oficial viola los ToS y da resultados inestables: no es una opción responsable.
+- **Alternativa oficial de Google Cloud**: **Vision API** (`CLOUD_VISION`) ofrece `WEB_DETECTION`, que devuelve entidades, URLs de páginas con la misma imagen y páginas con imágenes parcialmente similares. Es lo más cercano a Google Lens accesible por API. Precio referencia: ~$3.50 USD / 1 000 llamadas para `WEB_DETECTION` (verificar en tu billing). Credencial: cuenta de GCP + habilitación de la API + service account JSON.
+- **Opción de bajo costo si sólo se necesita texto en la foto**: OpenAI Responses `web_search_preview` tool (~$25 USD / 1 000 consultas texto) — **no es búsqueda visual real**, sólo búsqueda web por el texto que el modelo extraiga de la foto.
 
-1. Marcarse `fuente: externa` (nunca mezclarse con candidatos internos).
-2. Mostrar la URL de cada fuente (fabricante o catálogo del proveedor preferido).
-3. No crear ni modificar productos automáticamente.
+### Otros proveedores de búsqueda visual
+
+| Proveedor | Tipo | Comentario |
+|---|---|---|
+| **SerpAPI Google Lens** | Scraper comercial de Google Lens | Devuelve matches visuales reales. Precio ~$50 USD / 5 000 búsquedas. Depende de que Google siga sirviéndolos. |
+| **Bing Visual Search** | API oficial | Soporta foto → resultados visuales. Requiere Azure Cognitive Services. |
+| **TinEye** | Reverse image search | Encuentra copias exactas en la web; no es ideal para refacciones nuevas. |
+
+### Decisión y arquitectura pendiente
+
+No se cablea nada hoy. Cuando el dueño apruebe:
+
+1. Crear `lib/vision/busquedaVisualExterna.ts` como adaptador desacoplado con interfaz `type ProveedorBusquedaVisual = (imagenBase64, mimeType) => Promise<ResultadoExterno[]>`.
+2. Primer adaptador recomendado: **Google Cloud Vision `WEB_DETECTION`** (razón: oficial, precio predecible, cuenta GCP ya existente probablemente).
+3. Añadir botón **«Buscar similares en internet»** en `BotonVisionIA.tsx` (opt-in explícito, no automático).
+4. Añadir al route un segundo registro de consumo (contador independiente al de OpenAI; puede ser otra tabla `vision_consumo_externa` o misma con columna `fuente`).
+5. En la UI distinguir claramente cuatro tipos: producto FAST LOOK con código, producto FAST LOOK por nombre/categoría, producto parecido encontrado en internet, hipótesis sin confirmar.
+6. Agregar envs: `GOOGLE_CLOUD_VISION_KEY` (o `GCP_SERVICE_ACCOUNT_JSON`) + `OPENAI_VISION_WEB_BUDGET_USD`.
+7. Validar legal: política de privacidad de la foto del cliente; no persistir en el proveedor externo.
+
+**No se simulan** resultados de Google Lens ni se afirma que haya integración automática.
+
+## Mejoras del turno más reciente (Fase 2 + Fase 3 iniciales)
+
+### Fase 2 — prompt enriquecido
+
+[lib/vision/identificar.ts](../lib/vision/identificar.ts) ahora pide al modelo que separe:
+
+- **Rasgos físicos** (observados): `material`, `color_principal`, `color_secundario`, `componentes_visibles`, `tipo_montaje`, `cantidad_piezas`, `medidas`, `lado`, `conectores`, `numero_pines`.
+- **Hipótesis de identidad** (inferidas): `tipo_pieza`, `funcion_probable`, `nombres_comerciales_posibles`.
+- **Lectura de etiqueta** (texto impreso): `marca`, `modelo`, `referencia`, `codigo_impreso`, `es_etiqueta_legible`.
+- **Autoevaluación**: `nivel_incertidumbre` ∈ `baja | media | alta`.
+
+El prompt ordena ver la pieza primero y leer el texto después, para evitar el sesgo de identificar sólo por marca visible (caso «IRON RACING»).
+
+### Fase 3 — comparación visual opt-in
+
+[lib/vision/comparacionVisual.ts](../lib/vision/comparacionVisual.ts) es un módulo nuevo. Cuando el usuario marca **«Comparar también con las fotos del inventario»** antes de capturar:
+
+1. Se ejecuta el matching normal (código → interno → textual).
+2. Si queda al menos un candidato con `imagen_url`, la ruta registra un **segundo consumo** en `vision_consumo` y hace una segunda llamada multimodal pasando la foto del usuario + las fotos de hasta 5 candidatos.
+3. El modelo devuelve por cada candidato `es_match: boolean` + `comentario` corto (ej. «misma silueta y color», «balata de distinto perfil»).
+4. Los candidatos se reordenan: los `es_match=true` primero. Los `codigo_barras_exacto`, `codigo_interno_exacto` y `ambiguo` conservan su tipo original aunque el modelo lo confirme visualmente — nunca se degrada una coincidencia por código a «visual».
+5. Si no hay candidatos con foto, **no se hace la segunda llamada** y no se cobra.
+6. Si la segunda llamada falla por tope/rate-limit, se devuelve el matching original con un aviso. No es fatal.
+
+### Fix visual — botones exteriores invisibles
+
+[components/ubicaciones/LocalizacionFastLook.tsx](../components/ubicaciones/LocalizacionFastLook.tsx) y [app/globals.css](../app/globals.css): fila de los 3 botones de identificación ahora usa `fl-ubi-identificar` (clase propia nueva) en vez de `fl-ubi-chips`. La anterior tenía `.fl-ubi-chips button { background: #fff }` que, por mayor especificidad, pisaba `.fl-photo-scan-button { color: #fff; background: var(--fl-black) }` dejando blanco-sobre-blanco en reposo. Se volvía visible en `:hover` sólo porque `:hover` suma especificidad. El fix es aditivo bajo `.fl-ubi-identificar > button` con colores FAST LOOK explícitos (negro de base, rojo en hover) y sin `!important`.
 
 ## Validación móvil
 
