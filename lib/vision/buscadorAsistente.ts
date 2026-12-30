@@ -5,6 +5,8 @@ import type { ResultadoBusquedaProducto, ProductoAsistente } from '@/types/asist
 import type { RolUsuario } from '@/types'
 import { buscarCodigoBarrasExacto, normalizarCodigoBarras } from '@/utils/busqueda'
 import { normalizarEspanol } from '@/lib/vision/refinarCoincidenciasProducto'
+import { EmbeddingTextoNoConfigurado, generarEmbeddingTexto, proveedorTextoConfigurado } from '@/lib/vision/embeddingTexto'
+import { buscarPorEmbeddingTexto } from '@/lib/vision/indiceTexto'
 
 // FAST LOOK AI V5.1.4 · buscador propio del asistente administrativo.
 //
@@ -115,6 +117,24 @@ export async function buscarProductosAsistente(
       motivoCoincidencia: 'Candidato por nombre o categoría',
     })
   }
+
+  // V5.2 · fallback semántico: si la textual determinista no halló nada y el proveedor está configurado,
+  // pedimos vecinos al índice semántico. El refinador después aplica identidad y descarta ruido.
+  // Costo: 1 embedding por consulta (~$0.00002 OpenAI). No se dispara si ya hay candidatos textuales.
+  if (resultados.length === 0 && proveedorTextoConfigurado() !== 'none') {
+    try {
+      const emb = await generarEmbeddingTexto(terminoNorm)
+      const sem = await buscarPorEmbeddingTexto(cliente, emb.vector, 15, rol)
+      if (sem.ok) return sem.candidatos
+    } catch (error) {
+      // Si el proveedor no está configurado o el índice no está instalado, seguimos sin semántica.
+      // No propagamos el error para no romper la búsqueda determinista del admin.
+      if (!(error instanceof EmbeddingTextoNoConfigurado)) {
+        console.warn('Fallback semántico V5.2 falló:', error instanceof Error ? error.message : 'sin mensaje')
+      }
+    }
+  }
+
   return resultados
 }
 

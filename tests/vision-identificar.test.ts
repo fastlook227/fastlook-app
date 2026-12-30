@@ -1230,6 +1230,128 @@ test('V5.1.4 sin servicios externos: no se llama a Google Search, Vertex ni Cohe
   }
 })
 
+// ---- V5.2: búsqueda semántica de texto + indexación ----
+
+test('V5.2 embeddingTexto: proveedor default es "none" y lanza EmbeddingTextoNoConfigurado', async () => {
+  delete process.env.TEXTO_EMBEDDING_PROVIDER
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/embeddingTexto.ts') as typeof import('../lib/vision/embeddingTexto')
+  assert.equal(mod.proveedorTextoConfigurado(), 'none')
+  await assert.rejects(() => mod.generarEmbeddingTexto('filtro'), (e: unknown) => (e as Error).name === 'EmbeddingTextoNoConfigurado')
+  await assert.rejects(() => mod.generarEmbeddingTextoLote(['a', 'b']), (e: unknown) => (e as Error).name === 'EmbeddingTextoNoConfigurado')
+})
+
+test('V5.2 embeddingTexto: textoProducto concatena nombre/tipo/código/proveedor en ese orden', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/embeddingTexto.ts') as typeof import('../lib/vision/embeddingTexto')
+  const t = mod.textoProducto({ nombre: 'Filtro de aceite', codigo: 'FL-0799', tipo: 'Filtro', proveedor: 'Imsa' })
+  assert.equal(t, 'Filtro de aceite · Filtro · FL-0799 · Imsa')
+  // Campos vacíos se omiten sin romper
+  const t2 = mod.textoProducto({ nombre: 'Puño', codigo: null, tipo: null, proveedor: '' })
+  assert.equal(t2, 'Puño')
+})
+
+test('V5.2 embeddingTexto: hashTexto es determinista y de 32 hex chars', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/embeddingTexto.ts') as typeof import('../lib/vision/embeddingTexto')
+  const h1 = mod.hashTexto('Filtro de aceite · Filtro · FL-0799 · Imsa')
+  const h2 = mod.hashTexto('Filtro de aceite · Filtro · FL-0799 · Imsa')
+  assert.equal(h1, h2)
+  assert.match(h1, /^[0-9a-f]{32}$/)
+})
+
+test('V5.2 buscador asistente: NO llama embeddings si la textual determinista encontró candidatos', async () => {
+  // Si el fetch se dispara es que hay fuga de costo. "filtro de aceite" tiene match textual → no debe
+  // tocar OpenAI.
+  process.env.TEXTO_EMBEDDING_PROVIDER = 'openai'
+  const fetchOriginal = globalThis.fetch
+  let llamadas = 0
+  globalThis.fetch = (async () => { llamadas++; return { ok: true, json: async () => ({ data: [{ embedding: [0, 1] }] }) } as never }) as typeof fetch
+  try {
+    // @ts-expect-error TS nativo
+    const { buscarProductosAsistente } = await import('../lib/vision/buscadorAsistente.ts') as typeof import('../lib/vision/buscadorAsistente')
+    const crudos = await buscarProductosAsistente('filtro de aceite', 'Admin', clienteCatalogoSimulado(CATALOGO_REAL))
+    assert.ok(crudos.length > 0, 'debió haber candidatos textuales')
+    assert.equal(llamadas, 0, 'con candidatos textuales no debe pagarse embedding')
+  } finally {
+    globalThis.fetch = fetchOriginal
+    delete process.env.TEXTO_EMBEDDING_PROVIDER
+  }
+})
+
+test('V5.2 buscador asistente: proveedor=none nunca llama a OpenAI aunque la textual sea vacía', async () => {
+  delete process.env.TEXTO_EMBEDDING_PROVIDER
+  const fetchOriginal = globalThis.fetch
+  let llamadas = 0
+  globalThis.fetch = (async () => { llamadas++; return { ok: true, json: async () => ({ data: [{ embedding: [0, 1] }] }) } as never }) as typeof fetch
+  try {
+    // @ts-expect-error TS nativo
+    const { buscarProductosAsistente } = await import('../lib/vision/buscadorAsistente.ts') as typeof import('../lib/vision/buscadorAsistente')
+    // Un término que no aparece literal ni por sinónimos en el catálogo simulado
+    const crudos = await buscarProductosAsistente('zxqj wkvbpt', 'Admin', clienteCatalogoSimulado(CATALOGO_REAL))
+    assert.equal(crudos.length, 0, 'textual vacía')
+    assert.equal(llamadas, 0, 'sin provider no se dispara ninguna llamada facturable')
+  } finally {
+    globalThis.fetch = fetchOriginal
+  }
+})
+
+test('V5.2 indiceTexto: motivo «no_instalado» cuando la RPC buscar_vecinos_texto falta', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/indiceTexto.ts') as typeof import('../lib/vision/indiceTexto')
+  const cliente = { rpc: async () => ({ data: null, error: { code: 'PGRST202', message: 'function not found' } }) } as unknown as import('@supabase/supabase-js').SupabaseClient
+  const est = await mod.leerEstadoIndiceTexto(cliente)
+  assert.equal(est.ok, false)
+  if (!est.ok) assert.equal(est.motivo, 'no_instalado')
+  const res = await mod.buscarPorEmbeddingTexto(cliente, [0.1, 0.2], 10, 'Admin')
+  assert.equal(res.ok, false)
+  if (!res.ok) assert.equal(res.motivo, 'no_instalado')
+})
+
+test('V5.2 indiceTexto: filtra candidatos con distancia > 0.6', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/indiceTexto.ts') as typeof import('../lib/vision/indiceTexto')
+  const cliente = {
+    rpc: async () => ({
+      data: [
+        { producto_id: 'p1', nombre: 'Cerca', codigo: 'A', codigo_barras: null, precio: 10, costo: 5, stock: 1, ubicacion: '', proveedor: '', tipo: '', imagen_url: null, imagen_thumbnail_url: null, distancia: 0.2 },
+        { producto_id: 'p2', nombre: 'Lejos', codigo: 'B', codigo_barras: null, precio: 10, costo: 5, stock: 1, ubicacion: '', proveedor: '', tipo: '', imagen_url: null, imagen_thumbnail_url: null, distancia: 0.9 },
+      ], error: null,
+    }),
+  } as unknown as import('@supabase/supabase-js').SupabaseClient
+  const r = await mod.buscarPorEmbeddingTexto(cliente, [0.1], 10, 'Admin')
+  assert.equal(r.ok, true)
+  if (r.ok) {
+    assert.equal(r.candidatos.length, 1)
+    assert.equal(r.candidatos[0].producto.id, 'p1')
+  }
+})
+
+test('V5.2 SQL: migración de texto declara vector(1536) y define RPCs/index/table esperados', () => {
+  const src = readFileSync(new URL('../fastlook_vision_indice_texto.sql', import.meta.url), 'utf8')
+  assert.match(src, /vector\(1536\)/, 'dimensión 1536 (text-embedding-3-small)')
+  assert.match(src, /create table if not exists public\.vision_indice_texto_productos/)
+  assert.match(src, /create or replace function public\.buscar_vecinos_texto/)
+  assert.match(src, /create or replace function public\.estado_indice_texto/)
+  assert.match(src, /create or replace function public\.upsert_vision_indice_texto/)
+  assert.match(src, /security definer set search_path = ''/, 'RPCs con search_path blindado')
+  assert.match(src, /archivado is not true/, 'excluye archivados')
+  const rb = readFileSync(new URL('../fastlook_vision_indice_texto_rollback.sql', import.meta.url), 'utf8')
+  assert.match(rb, /drop function if exists public\.upsert_vision_indice_texto/)
+  assert.match(rb, /drop function if exists public\.estado_indice_texto/)
+  assert.match(rb, /drop function if exists public\.buscar_vecinos_texto/)
+  assert.match(rb, /drop table if exists public\.vision_indice_texto_productos/)
+})
+
+test('V5.2 ruta indexar-texto: estructura esperada (adminGate, proveedor=none→503, service_role para upsert)', () => {
+  const src = readFileSync(new URL('../app/api/vision/indexar-texto/route.ts', import.meta.url), 'utf8')
+  assert.match(src, /perfil\.rol !== 'Admin'/, 'solo Admin')
+  assert.match(src, /proveedor === 'none'/, 'bloquea si TEXTO_EMBEDDING_PROVIDER=none')
+  assert.match(src, /obtenerSupabaseAdmin\(\)/, 'service_role para upsert')
+  assert.match(src, /upsert_vision_indice_texto/, 'llama al RPC correcto')
+  assert.match(src, /archivado/, 'excluye archivados en la query de productos')
+})
+
 test('comparacion visual: si ningún candidato trae imagen, devuelve la lista intacta sin llamar al modelo', async () => {
   // @ts-expect-error TS nativo
   const comparacionVisual = await import('../lib/vision/comparacionVisual.ts') as typeof import('../lib/vision/comparacionVisual')
