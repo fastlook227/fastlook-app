@@ -17,11 +17,16 @@ const responder = (cuerpo: Record<string, unknown>, status = 200) => NextRespons
 
 const CrearSchema = z.object({
   responsable_id: z.string().uuid(),
+  // V5.1.2: producto_id (una tarea) o productos_ids[] (crea una tarea por producto). Si ambos vienen, productos_ids manda.
+  // Si ninguno viene, la tarea es GENERAL (sin inventario) — la UI pide confirmación explícita de ese modo.
   producto_id: z.string().uuid().optional().nullable(),
+  productos_ids: z.array(z.string().uuid()).min(1).max(20).optional(),
   ubicacion: z.string().trim().min(1).max(160).optional().nullable(),
   descripcion: z.string().trim().min(1).max(800),
   prioridad: z.enum(['baja', 'normal', 'alta']).optional(),
   fecha_limite: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
+  // Opt-in explícito: el Admin confirmó que la tarea no se asocia a ningún producto.
+  es_general: z.boolean().optional(),
 })
 
 const PatchSchema = z.object({
@@ -72,18 +77,42 @@ export async function POST(request: Request) {
     if (errorResp) return responder({ ok: false, mensaje: `No se pudo validar responsable: ${errorResp.message}` }, 500)
     if (!responsable || responsable.activo !== true) return responder({ ok: false, mensaje: 'Responsable no existe o está inactivo.' }, 400)
 
-    const { data, error } = await admin.from('vision_tareas_empleados').insert({
+    // Normaliza a lista: si viene productos_ids (múltiples), una tarea por id. Si viene sólo producto_id,
+    // lista de un elemento. Si ninguno y es_general=true, una tarea general (producto_id null).
+    const ids = Array.isArray(d.productos_ids) && d.productos_ids.length > 0
+      ? d.productos_ids
+      : d.producto_id ? [d.producto_id] : []
+    if (ids.length === 0 && d.es_general !== true) {
+      return responder({ ok: false, mensaje: 'Falta producto. Si quieres una tarea general, envía es_general=true.' }, 400)
+    }
+
+    // Validar que los productos existan y estén activos (archivado != true). FK hace trabajo similar pero mensaje opaco.
+    if (ids.length > 0) {
+      const { data: productosEncontrados, error: errorProd } = await admin.from('productos')
+        .select('id, archivado').in('id', ids)
+      if (errorProd) return responder({ ok: false, mensaje: `No se pudo validar productos: ${errorProd.message}` }, 500)
+      const encontrados = new Map(((productosEncontrados as Array<{ id: string; archivado: boolean | null }> | null) || []).map((p) => [p.id, p.archivado]))
+      const faltantes = ids.filter((id) => !encontrados.has(id))
+      const archivados = ids.filter((id) => encontrados.get(id) === true)
+      if (faltantes.length > 0) return responder({ ok: false, mensaje: `Producto no encontrado: ${faltantes.join(', ')}. Pudo haberse eliminado entre la búsqueda y la confirmación.` }, 409)
+      if (archivados.length > 0) return responder({ ok: false, mensaje: `Producto archivado: ${archivados.join(', ')}. No se crean tareas para productos archivados.` }, 409)
+    }
+
+    const base = {
       responsable_id: d.responsable_id,
       creador_id: perfil.id,
-      producto_id: d.producto_id || null,
       ubicacion: d.ubicacion || null,
       descripcion: d.descripcion,
       prioridad: d.prioridad || 'normal',
       fecha_limite: d.fecha_limite || null,
-    }).select('id').maybeSingle()
+    }
+    const filas = ids.length > 0
+      ? ids.map((pid) => ({ ...base, producto_id: pid }))
+      : [{ ...base, producto_id: null }]
+    const { data, error } = await admin.from('vision_tareas_empleados').insert(filas).select('id')
     if (error) return responder({ ok: false, mensaje: `No se pudo crear: ${error.message}` }, 500)
     // Nota: notificación externa NO se hizo. Sólo persistimos.
-    return responder({ ok: true, id: data?.id, notificado_externamente: false, responsable_nombre: responsable.nombre })
+    return responder({ ok: true, ids: (data || []).map((r) => (r as { id: string }).id), notificado_externamente: false, responsable_nombre: responsable.nombre, tareas_creadas: filas.length, general: ids.length === 0 })
   } catch (error) {
     if (error instanceof ErrorAutenticacion) return responder({ ok: false, mensaje: error.message }, error.status)
     return responder({ ok: false, mensaje: 'No fue posible crear la tarea.' }, 500)

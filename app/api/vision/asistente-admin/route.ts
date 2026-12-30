@@ -8,6 +8,9 @@ import { registrarConsumo } from '@/lib/vision/presupuesto'
 import { ErrorModeloVision, exigirModeloVision } from '@/lib/vision/identificar'
 import { proponerAccion } from '@/lib/vision/asistenteAdmin'
 import { buscarPorNombre, listarEmpleados, type EmpleadoDirectorio } from '@/lib/vision/directorioEmpleados'
+import { buscarProductos } from '@/lib/asistente/buscadorProductos'
+
+interface CandidatoProductoChat { id: string; nombre: string; codigo: string; precio: number; existencia: number; ubicacion: string; categoria: string; imagen_url: string | null; motivo: string; puntaje: number }
 
 // Logging seguro: nombre + mensaje acotado + status/code cuando venga de OpenAI. Nunca stack, nunca body.
 // `etapa` ayuda a distinguir qué paso falló sin filtrar entrada del usuario.
@@ -80,7 +83,7 @@ export async function POST(request: Request) {
     // la fila propia; Kaminari existía pero el Admin no podía verla desde el navegador.
     etapa = 'resolucion'
     const clienteUsuario = clienteSupabaseUsuario(request)
-    const resolucion: { empleado?: EmpleadoDirectorio[]; producto?: Array<{ id: string; nombre: string; codigo: string }>; aviso_empleado?: string } = {}
+    const resolucion: { empleado?: EmpleadoDirectorio[]; producto?: CandidatoProductoChat[]; aviso_empleado?: string } = {}
 
     const resolverEmpleado = async (pista: string) => {
       const directorio = await listarEmpleados(clienteUsuario)
@@ -88,17 +91,32 @@ export async function POST(request: Request) {
       return buscarPorNombre(directorio.empleados, pista, 5)
     }
 
+    // Reusa el buscador del asistente (normaliza acentos/mayúsculas, Levenshtein, códigos). Resuelve plural/singular
+    // y variaciones que ilike no detectaba ("filtros de aceite" → "FILTRO DE ACEITE").
+    const resolverProducto = async (pista: string): Promise<CandidatoProductoChat[]> => {
+      const { coincidencias, productosParecidos } = await buscarProductos(pista, perfil.rol, clienteUsuario)
+      const combinadas = [...coincidencias, ...productosParecidos].filter((c) => c.puntaje >= 0.45).slice(0, 10)
+      if (combinadas.length === 0) return []
+      // Hidrata imagen_url en una consulta por id.
+      const ids = combinadas.map((c) => c.producto.id)
+      const { data: fotos } = await clienteUsuario.from('productos').select('id, imagen_url, imagen_thumbnail_url').in('id', ids)
+      const mapa = new Map(((fotos as Array<{ id: string; imagen_url: string | null; imagen_thumbnail_url: string | null }> | null) || []).map((f) => [f.id, f.imagen_thumbnail_url || f.imagen_url]))
+      return combinadas.map((c) => ({
+        id: c.producto.id, nombre: c.producto.nombre, codigo: c.producto.codigo,
+        precio: c.producto.precio, existencia: c.producto.existencia,
+        ubicacion: c.producto.ubicacion, categoria: c.producto.categoria,
+        imagen_url: mapa.get(c.producto.id) ?? null,
+        motivo: c.motivoCoincidencia, puntaje: c.puntaje,
+      }))
+    }
+
     if (propuesta.intencion === 'crear_tarea') {
       resolucion.empleado = await resolverEmpleado(propuesta.argumentos.responsable_nombre)
       if (propuesta.argumentos.producto_pista) {
-        const { data: productos } = await clienteUsuario.from('productos')
-          .select('id, nombre, codigo').ilike('nombre', `%${propuesta.argumentos.producto_pista}%`).limit(5)
-        resolucion.producto = (productos as Array<{ id: string; nombre: string; codigo: string }> | null) || []
+        resolucion.producto = await resolverProducto(propuesta.argumentos.producto_pista)
       }
     } else if (propuesta.intencion === 'guardar_conocimiento') {
-      const { data: productos } = await clienteUsuario.from('productos')
-        .select('id, nombre, codigo').ilike('nombre', `%${propuesta.argumentos.producto_pista}%`).limit(5)
-      resolucion.producto = (productos as Array<{ id: string; nombre: string; codigo: string }> | null) || []
+      resolucion.producto = await resolverProducto(propuesta.argumentos.producto_pista)
     } else if (propuesta.intencion === 'consulta_tareas' && propuesta.argumentos.responsable_nombre) {
       resolucion.empleado = await resolverEmpleado(propuesta.argumentos.responsable_nombre)
     }

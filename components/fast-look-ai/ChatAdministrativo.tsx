@@ -3,14 +3,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Send, Sparkles } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
+import SelectorProductoInteligente, { type ProductoSugerencia } from './SelectorProductoInteligente'
 
 type Rol = 'usuario' | 'asistente'
 interface Mensaje { rol: Rol; texto: string }
 
 interface CandidatoEmpleado { id: string; nombre: string; rol: string; activo: boolean }
-interface CandidatoProducto { id: string; nombre: string; codigo: string }
 
-interface Resolucion { empleado?: CandidatoEmpleado[]; producto?: CandidatoProducto[]; aviso_empleado?: string }
+interface Resolucion { empleado?: CandidatoEmpleado[]; producto?: ProductoSugerencia[]; aviso_empleado?: string }
 
 type Propuesta =
   | { intencion: 'crear_tarea'; resumen: string; argumentos: { responsable_nombre: string; descripcion: string; producto_pista: string | null; ubicacion: string | null; prioridad: 'baja' | 'normal' | 'alta' | null; fecha_limite: string | null }; pide_confirmacion: true }
@@ -27,13 +27,14 @@ export default function ChatAdministrativo() {
   const [procesando, setProcesando] = useState(false)
   const [propuesta, setPropuesta] = useState<PropuestaConResolucion | null>(null)
   const [empleadoElegido, setEmpleadoElegido] = useState<CandidatoEmpleado | null>(null)
-  const [productoElegido, setProductoElegido] = useState<CandidatoProducto | null>(null)
+  const [productosElegidos, setProductosElegidos] = useState<ProductoSugerencia[]>([])
+  const [esGeneral, setEsGeneral] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const fin = useRef<HTMLDivElement>(null)
 
   useEffect(() => { fin.current?.scrollIntoView({ behavior: 'smooth' }) }, [mensajes, propuesta])
 
-  const limpiarPropuesta = () => { setPropuesta(null); setEmpleadoElegido(null); setProductoElegido(null) }
+  const limpiarPropuesta = () => { setPropuesta(null); setEmpleadoElegido(null); setProductosElegidos([]); setEsGeneral(false) }
 
   const enviar = async () => {
     if (!texto.trim() || procesando) return
@@ -54,7 +55,7 @@ export default function ChatAdministrativo() {
       setPropuesta({ propuesta: p.propuesta, resolucion: p.resolucion || {} })
       // Preselección si hay un único candidato.
       if (p.resolucion?.empleado?.length === 1) setEmpleadoElegido(p.resolucion.empleado[0])
-      if (p.resolucion?.producto?.length === 1) setProductoElegido(p.resolucion.producto[0])
+      if (p.resolucion?.producto?.length === 1) setProductosElegidos([p.resolucion.producto[0]])
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Fallo de red')
     } finally {
@@ -71,11 +72,14 @@ export default function ChatAdministrativo() {
       const p = propuesta.propuesta
       if (p.intencion === 'crear_tarea') {
         if (!empleadoElegido) { setError('Elige el empleado responsable.'); return }
+        if (productosElegidos.length === 0 && !esGeneral) { setError('Elige al menos un producto o marca «tarea sin producto».'); return }
         const r = await fetch('/api/vision/tareas', {
           method: 'POST', headers,
           body: JSON.stringify({
             responsable_id: empleadoElegido.id,
-            producto_id: productoElegido?.id || null,
+            productos_ids: productosElegidos.length > 1 ? productosElegidos.map((x) => x.id) : undefined,
+            producto_id: productosElegidos.length === 1 ? productosElegidos[0].id : null,
+            es_general: productosElegidos.length === 0 ? true : undefined,
             ubicacion: p.argumentos.ubicacion,
             descripcion: p.argumentos.descripcion,
             prioridad: p.argumentos.prioridad || 'normal',
@@ -84,16 +88,18 @@ export default function ChatAdministrativo() {
         })
         const body = await r.json()
         if (!r.ok) { setError(body.mensaje || 'No se pudo crear la tarea.'); return }
-        setMensajes((m) => [...m, { rol: 'asistente', texto: `Tarea creada para ${body.responsable_nombre || empleadoElegido.nombre}. Nota: no se envió notificación externa.` }])
+        const n = body.tareas_creadas ?? 1
+        const detalle = body.general ? ' (tarea general sin producto)' : n > 1 ? ` (${n} tareas, una por producto)` : ''
+        setMensajes((m) => [...m, { rol: 'asistente', texto: `Tarea creada para ${body.responsable_nombre || empleadoElegido.nombre}${detalle}. Nota: no se envió notificación externa.` }])
       } else if (p.intencion === 'guardar_conocimiento') {
-        if (!productoElegido) { setError('Elige el producto.'); return }
+        if (productosElegidos.length !== 1) { setError('Elige exactamente un producto para guardar conocimiento.'); return }
         const r = await fetch('/api/vision/conocimiento', {
           method: 'POST', headers,
-          body: JSON.stringify({ producto_id: productoElegido.id, titulo: p.argumentos.titulo, descripcion_venta: p.argumentos.contenido, aprobado: true }),
+          body: JSON.stringify({ producto_id: productosElegidos[0].id, titulo: p.argumentos.titulo, descripcion_venta: p.argumentos.contenido, aprobado: true }),
         })
         const body = await r.json()
         if (!r.ok) { setError(body.mensaje || 'No se pudo guardar.'); return }
-        setMensajes((m) => [...m, { rol: 'asistente', texto: `Conocimiento guardado y aprobado para ${productoElegido.nombre}.` }])
+        setMensajes((m) => [...m, { rol: 'asistente', texto: `Conocimiento guardado y aprobado para ${productosElegidos[0].nombre}.` }])
       }
       limpiarPropuesta()
     } finally { setProcesando(false) }
@@ -117,12 +123,26 @@ export default function ChatAdministrativo() {
           {propuesta.propuesta.argumentos.fecha_limite && <p>Fecha límite: {propuesta.propuesta.argumentos.fecha_limite}</p>}
           {propuesta.resolucion.aviso_empleado && <p className="fl-ai-aviso-inline"><AlertTriangle size={14} />{propuesta.resolucion.aviso_empleado}</p>}
           <SelectorEmpleado candidatos={propuesta.resolucion.empleado || []} elegido={empleadoElegido} onElegir={setEmpleadoElegido} pista={propuesta.propuesta.argumentos.responsable_nombre} />
-          {propuesta.propuesta.argumentos.producto_pista && <SelectorProducto candidatos={propuesta.resolucion.producto || []} elegido={productoElegido} onElegir={setProductoElegido} pista={propuesta.propuesta.argumentos.producto_pista} />}
+          <SelectorProductoInteligente
+            sugerenciasIniciales={propuesta.resolucion.producto || []}
+            pista={propuesta.propuesta.argumentos.producto_pista}
+            multiple
+            elegidos={productosElegidos}
+            onCambio={(xs) => { setProductosElegidos(xs); if (xs.length > 0) setEsGeneral(false) }}
+            onPedirGeneral={() => { setProductosElegidos([]); setEsGeneral(true) }}
+          />
+          {esGeneral && productosElegidos.length === 0 && <p className="fl-ai-aviso-inline"><AlertTriangle size={14} />Se creará como tarea sin producto específico.</p>}
         </>}
         {propuesta.propuesta.intencion === 'guardar_conocimiento' && <>
           <p>Título: <strong>{propuesta.propuesta.argumentos.titulo}</strong></p>
           <p className="fl-ai-preview">{propuesta.propuesta.argumentos.contenido}</p>
-          <SelectorProducto candidatos={propuesta.resolucion.producto || []} elegido={productoElegido} onElegir={setProductoElegido} pista={propuesta.propuesta.argumentos.producto_pista} />
+          <SelectorProductoInteligente
+            sugerenciasIniciales={propuesta.resolucion.producto || []}
+            pista={propuesta.propuesta.argumentos.producto_pista}
+            multiple={false}
+            elegidos={productosElegidos}
+            onCambio={setProductosElegidos}
+          />
         </>}
         {propuesta.propuesta.intencion === 'consulta_libre' && <p className="fl-ai-preview">{propuesta.propuesta.argumentos.respuesta_borrador}</p>}
         {propuesta.propuesta.intencion === 'no_entendido' && <p className="fl-ai-aviso-inline"><AlertTriangle size={14} />{propuesta.propuesta.argumentos.razon}</p>}
@@ -150,8 +170,3 @@ function SelectorEmpleado({ candidatos, elegido, onElegir, pista }: { candidatos
   return <div className="fl-ai-selector"><p>Elige el empleado responsable:</p>{candidatos.map((c) => <label key={c.id}><input type="radio" name="emp" checked={elegido?.id === c.id} onChange={() => onElegir(c)} />{c.nombre} ({c.rol})</label>)}</div>
 }
 
-function SelectorProducto({ candidatos, elegido, onElegir, pista }: { candidatos: CandidatoProducto[]; elegido: CandidatoProducto | null; onElegir: (c: CandidatoProducto) => void; pista: string | null }) {
-  if (candidatos.length === 0) return <p className="fl-ai-aviso-inline"><AlertTriangle size={14} />No encontramos producto por «{pista}».</p>
-  if (candidatos.length === 1) return <p>Producto: <strong>{candidatos[0].nombre}</strong> · {candidatos[0].codigo}</p>
-  return <div className="fl-ai-selector"><p>Elige el producto:</p>{candidatos.map((c) => <label key={c.id}><input type="radio" name="prod" checked={elegido?.id === c.id} onChange={() => onElegir(c)} />{c.nombre} · {c.codigo}</label>)}</div>
-}
