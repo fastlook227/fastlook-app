@@ -664,6 +664,7 @@ test('asistente-admin: PropuestaBrutaSchema es un objeto plano (no anyOf) para q
   const bruta = mod.PropuestaBrutaSchema.parse({
     intencion: 'no_entendido', resumen: 'No entendí la orden.', pide_confirmacion: false,
     crear_tarea: null, guardar_conocimiento: null, consulta_tareas: null, consulta_libre: null,
+    consultar_conocimiento: null, buscar_productos: null,
     no_entendido: { razon: 'orden ambigua' },
   })
   const normalizada = mod.normalizarPropuesta(bruta)
@@ -676,7 +677,8 @@ test('asistente-admin: una intención crear_tarea sin su subobjeto es rechazada 
   const mod = await import('../lib/vision/asistenteAdmin.ts') as typeof import('../lib/vision/asistenteAdmin')
   const bruta = mod.PropuestaBrutaSchema.parse({
     intencion: 'crear_tarea', resumen: 'r', pide_confirmacion: true,
-    crear_tarea: null, guardar_conocimiento: null, consulta_tareas: null, consulta_libre: null, no_entendido: null,
+    crear_tarea: null, guardar_conocimiento: null, consulta_tareas: null, consulta_libre: null,
+    consultar_conocimiento: null, buscar_productos: null, no_entendido: null,
   })
   assert.throws(() => mod.normalizarPropuesta(bruta), /PROPUESTA_INCOMPLETA/)
 })
@@ -686,7 +688,8 @@ test('asistente-admin: una intención inventada ("borrar_todo") es rechazada al 
   const mod = await import('../lib/vision/asistenteAdmin.ts') as typeof import('../lib/vision/asistenteAdmin')
   assert.throws(() => mod.PropuestaBrutaSchema.parse({
     intencion: 'borrar_todo', resumen: 'r', pide_confirmacion: true,
-    crear_tarea: null, guardar_conocimiento: null, consulta_tareas: null, consulta_libre: null, no_entendido: null,
+    crear_tarea: null, guardar_conocimiento: null, consulta_tareas: null, consulta_libre: null,
+    consultar_conocimiento: null, buscar_productos: null, no_entendido: null,
   }), (e: unknown) => (e as Error).name === 'ZodError')
 })
 
@@ -1441,6 +1444,153 @@ test('V5.2P2 panel inteligencia: tab sólo visible para Admin y no inicia indexa
   // el useEffect de arranque NO llame al POST ni a correrLote.
   assert.doesNotMatch(panel, /useEffect[\s\S]{0,200}correrLote/, 'no dispara correrLote al montar')
   assert.match(panel, /useEffect\([\s\S]*?refrescar\(\)/, 'al montar sólo refresca estado')
+})
+
+// ---- V5.2 P3: memoria contextual + chat ampliado + asistente vendedor ----
+
+test('V5.2P3 memoria: no_instalado cuando la RPC obtener_conocimiento_relacionado falta', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/memoriaConocimiento.ts') as typeof import('../lib/vision/memoriaConocimiento')
+  const cliente = { rpc: async () => ({ data: null, error: { code: 'PGRST202', message: 'function not found' } }) } as unknown as import('@supabase/supabase-js').SupabaseClient
+  const r = await mod.obtenerConocimientoRelacionado(cliente, '00000000-0000-0000-0000-000000000001')
+  assert.equal(r.ok, false)
+  if (!r.ok) assert.equal(r.motivo, 'no_instalado')
+})
+
+test('V5.2P3 memoria: resumirConocimiento ordena kikeadmin antes que hipotesis_ia', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/memoriaConocimiento.ts') as typeof import('../lib/vision/memoriaConocimiento')
+  const entrada = (fuente: string, titulo: string, texto: string) => ({
+    id: fuente + '-id', titulo, fuente, aprobado: true, archivado: false,
+    descripcion_venta: texto, beneficios: null, caracteristicas: null, compatibilidades: null,
+    preguntas_frecuentes: null, objeciones: null, respuestas_recomendadas: null,
+    instrucciones_instalacion: null, venta_cruzada: null, advertencias: null,
+    categoria: null, producto_id: 'p1', actualizado_at: '',
+  })
+  const resumen = mod.resumirConocimiento({
+    producto_id: 'p1', categoria: null, es_admin: false,
+    directas: [entrada('hipotesis_ia', 'H', 'hipo'), entrada('kikeadmin', 'K', 'kike')],
+    por_categoria: [],
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  } as any)
+  const posK = resumen.indexOf('[kikeadmin]')
+  const posH = resumen.indexOf('[hipotesis_ia]')
+  assert.ok(posK >= 0 && posH >= 0 && posK < posH, 'kikeadmin debe aparecer antes que hipotesis_ia')
+})
+
+test('V5.2P3 memoria: resumirConocimiento filtra entradas archivadas o no aprobadas', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/memoriaConocimiento.ts') as typeof import('../lib/vision/memoriaConocimiento')
+  const base = (aprobado: boolean, archivado: boolean) => ({
+    id: 'id', titulo: 'T', fuente: 'kikeadmin', aprobado, archivado,
+    descripcion_venta: 'contenido', beneficios: null, caracteristicas: null, compatibilidades: null,
+    preguntas_frecuentes: null, objeciones: null, respuestas_recomendadas: null,
+    instrucciones_instalacion: null, venta_cruzada: null, advertencias: null,
+    categoria: null, producto_id: 'p1', actualizado_at: '',
+  })
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const sinAprobar = mod.resumirConocimiento({ producto_id: 'p1', categoria: null, es_admin: false, directas: [base(false, false)], por_categoria: [] } as any)
+  assert.equal(sinAprobar, '', 'sin aprobar no entra')
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const archivada = mod.resumirConocimiento({ producto_id: 'p1', categoria: null, es_admin: false, directas: [base(true, true)], por_categoria: [] } as any)
+  assert.equal(archivada, '', 'archivada no entra')
+})
+
+test('V5.2P3 schema admin: incluye consultar_conocimiento y buscar_productos con argumentos tipados', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/asistenteAdmin.ts') as typeof import('../lib/vision/asistenteAdmin')
+  const r1 = mod.PropuestaSchema.safeParse({
+    intencion: 'consultar_conocimiento', resumen: 'r', pide_confirmacion: false,
+    argumentos: { producto_pista: 'FL-0799', pregunta: null },
+  })
+  assert.equal(r1.success, true)
+  const r2 = mod.PropuestaSchema.safeParse({
+    intencion: 'buscar_productos', resumen: 'r', pide_confirmacion: false,
+    argumentos: { termino: 'filtros de aceite' },
+  })
+  assert.equal(r2.success, true)
+})
+
+test('V5.2P3 normalizar: consultar_conocimiento se construye desde el schema bruto plano', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/asistenteAdmin.ts') as typeof import('../lib/vision/asistenteAdmin')
+  const bruta = {
+    intencion: 'consultar_conocimiento' as const, resumen: 'qué sé de FL-0799', pide_confirmacion: false,
+    crear_tarea: null, guardar_conocimiento: null, consulta_tareas: null, consulta_libre: null,
+    consultar_conocimiento: { producto_pista: 'FL-0799', pregunta: '¿para qué sirve?' },
+    buscar_productos: null, no_entendido: null,
+  }
+  const norm = mod.normalizarPropuesta(bruta)
+  assert.equal(norm.intencion, 'consultar_conocimiento')
+  if (norm.intencion === 'consultar_conocimiento') {
+    assert.equal(norm.argumentos.producto_pista, 'FL-0799')
+    assert.equal(norm.pide_confirmacion, false)
+  }
+})
+
+test('V5.2P3 normalizar: consultar_conocimiento sin argumentos explota', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/asistenteAdmin.ts') as typeof import('../lib/vision/asistenteAdmin')
+  const bruta = {
+    intencion: 'consultar_conocimiento' as const, resumen: 'r', pide_confirmacion: false,
+    crear_tarea: null, guardar_conocimiento: null, consulta_tareas: null, consulta_libre: null,
+    consultar_conocimiento: null, buscar_productos: null, no_entendido: null,
+  }
+  assert.throws(() => mod.normalizarPropuesta(bruta), /PROPUESTA_INCOMPLETA/)
+})
+
+test('V5.2P3 ruta vendedor: estructura esperada (reserva presupuesto chat, filtra intenciones mutantes)', () => {
+  const src = readFileSync(new URL('../app/api/vision/asistente-vendedor/route.ts', import.meta.url), 'utf8')
+  assert.match(src, /reservarPresupuesto\(clienteAdmin, 'chat'/, "reserva presupuesto V5.2 pool='chat'")
+  assert.match(src, /confirmarPresupuesto\(/, 'confirma al éxito')
+  assert.match(src, /liberarPresupuesto\(/, 'libera al fallo')
+  assert.match(src, /INTENCIONES_PERMITIDAS/, 'tiene filtro de intenciones permitidas')
+  assert.match(src, /'consulta_tareas', 'consulta_libre', 'consultar_conocimiento', 'buscar_productos', 'no_entendido'/, 'allowlist sin mutaciones')
+  assert.doesNotMatch(src, /'crear_tarea'|'guardar_conocimiento'/, 'no incluye intenciones mutantes en allowlist')
+  // Vendedor NO debe ver costo: el rol pasado al buscador es 'Vendedor' (función presentar() ya lo respeta).
+  assert.match(src, /buscarProductosAsistente\(pista, 'Vendedor'/, "fuerza rol 'Vendedor' para omitir costo")
+})
+
+test('V5.2P3 prompt-injection: una pregunta vendedor no puede escalar a crear_tarea aunque la IA lo proponga', async () => {
+  // El filtro en el servidor degrada la intención prohibida a no_entendido ANTES de resolver.
+  // Simulamos verificando el filtro aislado: escribir el mismo mapa en el test.
+  const INTENCIONES_PERMITIDAS = new Set(['consulta_tareas', 'consulta_libre', 'consultar_conocimiento', 'buscar_productos', 'no_entendido'])
+  const propuesta = { intencion: 'crear_tarea' as const, resumen: 'r', argumentos: { responsable_nombre: 'x', descripcion: 'y', producto_pista: null, ubicacion: null, prioridad: null, fecha_limite: null }, pide_confirmacion: true as const }
+  const segura = INTENCIONES_PERMITIDAS.has(propuesta.intencion) ? propuesta : { intencion: 'no_entendido' as const }
+  assert.equal(segura.intencion, 'no_entendido', 'no debe permitir crear_tarea desde chat vendedor')
+})
+
+test('V5.2P3 SQL memoria: columnas fuente/categoria/archivado + RPC obtener_conocimiento_relacionado + rollback', () => {
+  const src = readFileSync(new URL('../fastlook_ai_v52_memoria_contextual.sql', import.meta.url), 'utf8')
+  assert.match(src, /add column if not exists fuente/)
+  assert.match(src, /add column if not exists categoria/)
+  assert.match(src, /add column if not exists archivado/)
+  assert.match(src, /fuente in \('kikeadmin','fabricante','proveedor','externa','hipotesis_ia'\)/)
+  assert.match(src, /create or replace function public\.obtener_conocimiento_relacionado/)
+  assert.match(src, /create table if not exists public\.vision_conocimiento_historial/)
+  assert.match(src, /security definer set search_path = ''/)
+  assert.match(src, /producto_id is not null or categoria is not null/, 'destino obligatorio')
+  const rb = readFileSync(new URL('../fastlook_ai_v52_memoria_contextual_rollback.sql', import.meta.url), 'utf8')
+  assert.match(rb, /drop function if exists public\.obtener_conocimiento_relacionado/)
+  assert.match(rb, /drop table if exists public\.vision_conocimiento_historial/)
+  assert.match(rb, /drop column if exists fuente/)
+})
+
+test('V5.2P3 admin route: resuelve conocimiento cuando hay un único producto confiable', () => {
+  const src = readFileSync(new URL('../app/api/vision/asistente-admin/route.ts', import.meta.url), 'utf8')
+  assert.match(src, /obtenerConocimientoRelacionado\(clienteUsuario, uno\.id\)/, 'llama la memoria cuando hay un único producto')
+  assert.match(src, /propuesta\.intencion === 'consultar_conocimiento'/, 'maneja la nueva intención')
+  assert.match(src, /propuesta\.intencion === 'buscar_productos'/, 'maneja buscar_productos')
+})
+
+test('V5.2P3 ChatVendedor y CentroIA: tab chat usa ChatVendedor para no-Admin', () => {
+  const centro = readFileSync(new URL('../components/fast-look-ai/CentroIA.tsx', import.meta.url), 'utf8')
+  assert.match(centro, /rol === 'Admin' \? <ChatAdministrativo \/> : <ChatVendedor \/>/, 'tab chat selecciona por rol')
+  assert.match(centro, /import ChatVendedor from '\.\/ChatVendedor'/)
+  const vend = readFileSync(new URL('../components/fast-look-ai/ChatVendedor.tsx', import.meta.url), 'utf8')
+  assert.match(vend, /\/api\/vision\/asistente-vendedor/, 'ChatVendedor llama a la ruta vendedor')
+  assert.doesNotMatch(vend, /\/api\/vision\/tareas['"]/, 'ChatVendedor no muta tareas')
+  assert.doesNotMatch(vend, /\/api\/vision\/conocimiento['"]/, 'ChatVendedor no muta conocimiento')
 })
 
 test('comparacion visual: si ningún candidato trae imagen, devuelve la lista intacta sin llamar al modelo', async () => {

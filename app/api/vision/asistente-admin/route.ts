@@ -10,6 +10,7 @@ import { proponerAccion } from '@/lib/vision/asistenteAdmin'
 import { buscarPorNombre, listarEmpleados, type EmpleadoDirectorio } from '@/lib/vision/directorioEmpleados'
 import { buscarProductosAsistente } from '@/lib/vision/buscadorAsistente'
 import { refinarCoincidencias } from '@/lib/vision/refinarCoincidenciasProducto'
+import { obtenerConocimientoRelacionado, resumirConocimiento, type ConocimientoRelacionado } from '@/lib/vision/memoriaConocimiento'
 
 interface CandidatoProductoChat { id: string; nombre: string; codigo: string; precio: number; existencia: number; ubicacion: string; categoria: string; imagen_url: string | null; motivo: string; puntaje: number; calidad: 'exacto' | 'confiable' | 'posible'; preseleccion_segura: boolean }
 
@@ -84,7 +85,12 @@ export async function POST(request: Request) {
     // la fila propia; Kaminari existía pero el Admin no podía verla desde el navegador.
     etapa = 'resolucion'
     const clienteUsuario = clienteSupabaseUsuario(request)
-    const resolucion: { empleado?: EmpleadoDirectorio[]; producto?: CandidatoProductoChat[]; aviso_empleado?: string } = {}
+    const resolucion: {
+      empleado?: EmpleadoDirectorio[]; producto?: CandidatoProductoChat[]; aviso_empleado?: string
+      conocimiento?: ConocimientoRelacionado | null
+      conocimiento_resumen?: string
+      productos?: CandidatoProductoChat[]
+    } = {}
 
     const resolverEmpleado = async (pista: string) => {
       const directorio = await listarEmpleados(clienteUsuario)
@@ -126,6 +132,23 @@ export async function POST(request: Request) {
       resolucion.producto = await resolverProducto(propuesta.argumentos.producto_pista)
     } else if (propuesta.intencion === 'consulta_tareas' && propuesta.argumentos.responsable_nombre) {
       resolucion.empleado = await resolverEmpleado(propuesta.argumentos.responsable_nombre)
+    } else if (propuesta.intencion === 'consultar_conocimiento') {
+      // Resuelve el producto, y si hay EXACTAMENTE uno confiable, carga su conocimiento aprobado.
+      // Si hay varios, se devuelven candidatos y la UI deja elegir.
+      resolucion.producto = await resolverProducto(propuesta.argumentos.producto_pista)
+      const uno = resolucion.producto?.length === 1 ? resolucion.producto[0] : null
+      if (uno) {
+        const mem = await obtenerConocimientoRelacionado(clienteUsuario, uno.id)
+        if (mem.ok) {
+          resolucion.conocimiento = mem.datos
+          resolucion.conocimiento_resumen = resumirConocimiento(mem.datos)
+        } else {
+          resolucion.conocimiento = null
+          resolucion.conocimiento_resumen = mem.mensaje
+        }
+      }
+    } else if (propuesta.intencion === 'buscar_productos') {
+      resolucion.productos = await resolverProducto(propuesta.argumentos.termino)
     }
 
     return responder({ ok: true, propuesta, resolucion, presupuesto: registro.estado })

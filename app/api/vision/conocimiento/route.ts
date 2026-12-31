@@ -13,9 +13,11 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 const responder = (cuerpo: Record<string, unknown>, status = 200) => NextResponse.json(cuerpo, { status })
 
+// V5.2 P3: producto_id OR categoria obligatorio (no ambos). fuente marca el tipo de origen.
 const CuerpoSchema = z.object({
   id: z.string().uuid().optional(),
-  producto_id: z.string().uuid(),
+  producto_id: z.string().uuid().nullable().optional(),
+  categoria: z.string().trim().min(1).max(120).nullable().optional(),
   titulo: z.string().trim().min(1).max(160),
   descripcion_venta: z.string().max(4000).optional().nullable(),
   beneficios: z.string().max(2000).optional().nullable(),
@@ -28,7 +30,9 @@ const CuerpoSchema = z.object({
   venta_cruzada: z.string().max(2000).optional().nullable(),
   advertencias: z.string().max(2000).optional().nullable(),
   aprobado: z.boolean().optional(),
-})
+  archivado: z.boolean().optional(),
+  fuente: z.enum(['kikeadmin', 'fabricante', 'proveedor', 'externa', 'hipotesis_ia']).optional(),
+}).refine((d) => Boolean(d.producto_id) || Boolean(d.categoria), { message: 'producto_id o categoria es obligatorio' })
 
 export async function GET(request: Request) {
   try {
@@ -64,14 +68,34 @@ export async function POST(request: Request) {
     const d = parse.data
 
     const admin = obtenerSupabaseAdmin()
-    const base = { ...d, aprobado: d.aprobado ?? true, autor_id: perfil.id, actualizado_at: new Date().toISOString() }
+    const base = {
+      ...d,
+      aprobado: d.aprobado ?? true,
+      autor_id: perfil.id,
+      modificado_por: perfil.id,
+      actualizado_at: new Date().toISOString(),
+    }
     if (d.id) {
+      // Snapshot de la versión previa antes de editar. Si la tabla de historial no existe, seguimos
+      // sin fallar — la edición principal es la que importa.
+      const { data: previa } = await admin.from('vision_conocimiento_ventas').select('*').eq('id', d.id).maybeSingle()
       const { data, error } = await admin.from('vision_conocimiento_ventas').update(base).eq('id', d.id).select('id').maybeSingle()
       if (error) return responder({ ok: false, mensaje: `No se pudo actualizar: ${error.message}` }, 500)
+      if (previa) {
+        const accion = (base.archivado && !((previa as { archivado?: boolean }).archivado)) ? 'archivar' : 'editar'
+        await admin.from('vision_conocimiento_historial').insert({
+          entrada_id: d.id, snapshot: previa, autor_id: perfil.id, accion,
+        })
+      }
       return responder({ ok: true, id: data?.id })
     }
     const { data, error } = await admin.from('vision_conocimiento_ventas').insert(base).select('id').maybeSingle()
     if (error) return responder({ ok: false, mensaje: `No se pudo crear: ${error.message}` }, 500)
+    if (data?.id) {
+      await admin.from('vision_conocimiento_historial').insert({
+        entrada_id: data.id, snapshot: { ...base, id: data.id }, autor_id: perfil.id, accion: 'crear',
+      })
+    }
     return responder({ ok: true, id: data?.id })
   } catch (error) {
     if (error instanceof ErrorAutenticacion) return responder({ ok: false, mensaje: error.message }, error.status)
