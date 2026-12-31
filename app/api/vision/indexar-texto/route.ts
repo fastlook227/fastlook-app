@@ -4,6 +4,7 @@ import { ErrorAutenticacion, clienteSupabaseUsuario, obtenerPerfilAutenticado } 
 import { obtenerSupabaseAdmin } from '@/lib/supabaseAdmin'
 import { EmbeddingTextoNoConfigurado, generarEmbeddingTextoLote, hashTexto, proveedorTextoConfigurado, textoProducto } from '@/lib/vision/embeddingTexto'
 import { leerEstadoIndiceTexto } from '@/lib/vision/indiceTexto'
+import { confirmar as confirmarPresupuesto, estimarCostoIndexadoTexto, leerEstado as leerEstadoPresupuesto, liberar as liberarPresupuesto, reservar as reservarPresupuesto } from '@/lib/vision/presupuestoV52'
 
 // FAST LOOK Vision V5.2 · indexación incremental del índice SEMÁNTICO de TEXTO.
 // Solo Admin. Procesa un lote pequeño por llamada para evitar timeouts de Vercel. Idempotente:
@@ -82,8 +83,19 @@ export async function POST(request: Request) {
 
     let actualizados = 0, fallidos = 0
     const errores: Array<{ producto_id: string; motivo: string }> = []
+    let reservaId: string | null = null
 
     if (pendientes.length > 0) {
+      // Reserva atómica de presupuesto V5.2 antes de llamar al proveedor.
+      const usdEstimado = estimarCostoIndexadoTexto(pendientes.length)
+      const reserva = await reservarPresupuesto(clienteAdmin, 'embeddings_texto', usdEstimado, 'openai/text-embedding-3-small')
+      if (!reserva.ok) {
+        if (reserva.motivo === 'tope') return responder({ ok: false, mensaje: reserva.mensaje, gasto_mes_usd: reserva.gasto_mes_usd }, 429)
+        if (reserva.motivo === 'no_instalado') return responder({ ok: false, mensaje: reserva.mensaje }, 503)
+        return responder({ ok: false, mensaje: reserva.mensaje }, 500)
+      }
+      reservaId = reserva.reserva_id
+
       try {
         const embs = await generarEmbeddingTextoLote(pendientes.map((p) => p.texto))
         for (let i = 0; i < pendientes.length; i++) {
@@ -96,12 +108,19 @@ export async function POST(request: Request) {
           if (errorUpsert) { fallidos++; errores.push({ producto_id: p.id, motivo: `Upsert: ${errorUpsert.message}` }); continue }
           actualizados++
         }
+        // Confirmar con el costo real estimado para los productos efectivamente procesados.
+        const usdReal = estimarCostoIndexadoTexto(actualizados)
+        await confirmarPresupuesto(clienteAdmin, reservaId, usdReal)
       } catch (error) {
+        // Liberar reserva: no se consumió realmente porque la llamada al proveedor falló.
+        await liberarPresupuesto(clienteAdmin, reservaId)
         if (error instanceof EmbeddingTextoNoConfigurado) throw error
         const mensaje = error instanceof Error ? error.message : 'error_desconocido'
         return responder({ ok: false, mensaje: `Falla del proveedor de embeddings: ${mensaje}` }, 502)
       }
     }
+
+    const presupuesto = await leerEstadoPresupuesto(clienteUsuario)
 
     const estado = await leerEstadoIndiceTexto(clienteUsuario)
     return responder({
@@ -109,6 +128,7 @@ export async function POST(request: Request) {
       lote_pedido: lote, procesados: pendientes.length, actualizados, saltados_sin_cambio: saltados, fallidos,
       errores: errores.slice(0, 20),
       estado: estado.ok ? estado.estado : null,
+      presupuesto: presupuesto.ok ? presupuesto.estado : null,
     })
   } catch (error) {
     if (error instanceof ErrorAutenticacion) return responder({ ok: false, mensaje: error.message }, error.status)
@@ -125,8 +145,19 @@ export async function GET(request: Request) {
   try {
     const perfil = await obtenerPerfilAutenticado(request)
     if (perfil.rol !== 'Admin') return responder({ ok: false, mensaje: 'Solo administradores.' }, 403)
-    const estado = await leerEstadoIndiceTexto(clienteSupabaseUsuario(request))
-    return responder({ ok: true, proveedor: proveedorTextoConfigurado(), estado: estado.ok ? estado.estado : null, instalado: estado.ok, motivo: !estado.ok ? estado.mensaje : null })
+    const cliente = clienteSupabaseUsuario(request)
+    const estado = await leerEstadoIndiceTexto(cliente)
+    const presupuesto = await leerEstadoPresupuesto(cliente)
+    return responder({
+      ok: true,
+      proveedor: proveedorTextoConfigurado(),
+      estado: estado.ok ? estado.estado : null,
+      instalado: estado.ok,
+      motivo: !estado.ok ? estado.mensaje : null,
+      presupuesto: presupuesto.ok ? presupuesto.estado : null,
+      presupuesto_instalado: presupuesto.ok,
+      presupuesto_motivo: !presupuesto.ok ? presupuesto.mensaje : null,
+    })
   } catch (error) {
     if (error instanceof ErrorAutenticacion) return responder({ ok: false, mensaje: error.message }, error.status)
     return responder({ ok: false, mensaje: 'No fue posible leer el estado.' }, 500)

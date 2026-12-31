@@ -1352,6 +1352,97 @@ test('V5.2 ruta indexar-texto: estructura esperada (adminGate, proveedor=none→
   assert.match(src, /archivado/, 'excluye archivados en la query de productos')
 })
 
+// ---- V5.2 P2: presupuesto persistente + panel de inteligencia ----
+
+test('V5.2P2 presupuesto: reservar devuelve no_instalado cuando falta la RPC', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/presupuestoV52.ts') as typeof import('../lib/vision/presupuestoV52')
+  const cliente = { rpc: async () => ({ data: null, error: { code: 'PGRST202', message: 'function not found' } }) } as unknown as import('@supabase/supabase-js').SupabaseClient
+  const r = await mod.reservar(cliente, 'embeddings_texto', 0.001, 'openai/text-embedding-3-small')
+  assert.equal(r.ok, false)
+  if (!r.ok) assert.equal(r.motivo, 'no_instalado')
+})
+
+test('V5.2P2 presupuesto: reservar devuelve motivo «tope» cuando la RPC lo señala', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/presupuestoV52.ts') as typeof import('../lib/vision/presupuestoV52')
+  const cliente = { rpc: async () => ({ data: { ok: false, motivo: 'tope', gasto_mes_usd: 5 }, error: null }) } as unknown as import('@supabase/supabase-js').SupabaseClient
+  const r = await mod.reservar(cliente, 'chat', 0.5, 'gpt-4o-mini')
+  assert.equal(r.ok, false)
+  if (!r.ok) {
+    assert.equal(r.motivo, 'tope')
+    assert.equal(r.gasto_mes_usd, 5)
+  }
+})
+
+test('V5.2P2 presupuesto: reservar OK propaga reserva_id y gasto_mes_usd', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/presupuestoV52.ts') as typeof import('../lib/vision/presupuestoV52')
+  const cliente = { rpc: async () => ({ data: { ok: true, reserva_id: 'abc-123', gasto_mes_usd: 0.001 }, error: null }) } as unknown as import('@supabase/supabase-js').SupabaseClient
+  const r = await mod.reservar(cliente, 'embeddings_texto', 0.001, 'openai/text-embedding-3-small')
+  assert.equal(r.ok, true)
+  if (r.ok) {
+    assert.equal(r.reserva_id, 'abc-123')
+    assert.equal(r.gasto_mes_usd, 0.001)
+  }
+})
+
+test('V5.2P2 presupuesto: estimarCostoIndexadoTexto escala linealmente y queda muy por debajo del tope', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/presupuestoV52.ts') as typeof import('../lib/vision/presupuestoV52')
+  // 1000 productos ≈ 400k tokens ≈ $0.008
+  const costoMil = mod.estimarCostoIndexadoTexto(1000)
+  assert.ok(costoMil > 0 && costoMil < 0.05, `costo 1000=${costoMil} fuera de rango esperado`)
+  const costoCien = mod.estimarCostoIndexadoTexto(100)
+  assert.ok(Math.abs(costoMil - costoCien * 10) < 1e-9, 'escala linealmente')
+  assert.equal(mod.estimarCostoIndexadoTexto(0), 0)
+})
+
+test('V5.2P2 presupuesto: confirmar y liberar no explotan si la RPC falla (warn)', async () => {
+  // @ts-expect-error TS nativo
+  const mod = await import('../lib/vision/presupuestoV52.ts') as typeof import('../lib/vision/presupuestoV52')
+  const cliente = { rpc: async () => ({ data: null, error: { code: 'XX000', message: 'boom' } }) } as unknown as import('@supabase/supabase-js').SupabaseClient
+  await mod.confirmar(cliente, 'abc', 0.001) // no debe lanzar
+  await mod.liberar(cliente, 'abc') // no debe lanzar
+})
+
+test('V5.2P2 SQL: migración de presupuesto declara tabla + 4 RPCs + rollback simétrico', () => {
+  const src = readFileSync(new URL('../fastlook_ai_v52_consumo.sql', import.meta.url), 'utf8')
+  assert.match(src, /create table if not exists public\.ai_v52_consumo/)
+  assert.match(src, /estado in \('reservado','confirmado','liberado'\)/, 'estados del patrón reserva')
+  assert.match(src, /create or replace function public\.reservar_ai_v52/)
+  assert.match(src, /create or replace function public\.confirmar_ai_v52/)
+  assert.match(src, /create or replace function public\.liberar_ai_v52/)
+  assert.match(src, /create or replace function public\.estado_ai_v52/)
+  assert.match(src, /lock table public\.ai_v52_consumo in share row exclusive mode/, 'lock explícito contra carrera')
+  assert.match(src, /date_trunc\('month', now\(\)\)/, 'tope mensual con rollover natural')
+  assert.match(src, /security definer set search_path = ''/, 'RPCs blindadas')
+  const rb = readFileSync(new URL('../fastlook_ai_v52_consumo_rollback.sql', import.meta.url), 'utf8')
+  for (const fn of ['reservar_ai_v52', 'confirmar_ai_v52', 'liberar_ai_v52', 'estado_ai_v52']) {
+    assert.match(rb, new RegExp(`drop function if exists public\\.${fn}`))
+  }
+  assert.match(rb, /drop table if exists public\.ai_v52_consumo/)
+})
+
+test('V5.2P2 ruta indexar-texto: aplica patrón reserva → confirma / libera', () => {
+  const src = readFileSync(new URL('../app/api/vision/indexar-texto/route.ts', import.meta.url), 'utf8')
+  assert.match(src, /reservarPresupuesto\(/, 'reserva antes de llamar al proveedor')
+  assert.match(src, /confirmarPresupuesto\(/, 'confirma con costo real al éxito')
+  assert.match(src, /liberarPresupuesto\(/, 'libera si la llamada al proveedor falla')
+  assert.match(src, /estimarCostoIndexadoTexto\(/, 'calcula costo estimado antes de reservar')
+})
+
+test('V5.2P2 panel inteligencia: tab sólo visible para Admin y no inicia indexación al montar', () => {
+  const centro = readFileSync(new URL('../components/fast-look-ai/CentroIA.tsx', import.meta.url), 'utf8')
+  assert.match(centro, /rol === 'Admin' && pestana === 'inteligencia'/, 'tab Inteligencia gated por rol')
+  assert.match(centro, /import PanelInteligencia from '\.\/PanelInteligencia'/, 'importa el panel')
+  const panel = readFileSync(new URL('../components/fast-look-ai/PanelInteligencia.tsx', import.meta.url), 'utf8')
+  // El refrescar inicial es GET (lectura), no POST (acción de indexación). Verificamos que
+  // el useEffect de arranque NO llame al POST ni a correrLote.
+  assert.doesNotMatch(panel, /useEffect[\s\S]{0,200}correrLote/, 'no dispara correrLote al montar')
+  assert.match(panel, /useEffect\([\s\S]*?refrescar\(\)/, 'al montar sólo refresca estado')
+})
+
 test('comparacion visual: si ningún candidato trae imagen, devuelve la lista intacta sin llamar al modelo', async () => {
   // @ts-expect-error TS nativo
   const comparacionVisual = await import('../lib/vision/comparacionVisual.ts') as typeof import('../lib/vision/comparacionVisual')
